@@ -1,5 +1,6 @@
 import { apikey, user } from "@kuv/shared";
 import { eq } from "drizzle-orm";
+import { hashApikey } from "../auth/apikey";
 import type { Db } from "../db";
 
 export interface AuthUser {
@@ -31,7 +32,7 @@ export async function getUserById(
   return row ?? null;
 }
 
-// apikey を解決し、対応する user を返す。見つかれば last_used を更新。
+// apikey をハッシュで探し、対応する user を返す。見つかれば last_used を更新。
 export async function resolveApikey(
   db: Db,
   key: string,
@@ -40,7 +41,7 @@ export async function resolveApikey(
     .select({ id: user.id, username: user.username, apikeyId: apikey.id })
     .from(apikey)
     .innerJoin(user, eq(apikey.userId, user.id))
-    .where(eq(apikey.key, key))
+    .where(eq(apikey.keyHash, hashApikey(key)))
     .limit(1);
   if (!row) return null;
 

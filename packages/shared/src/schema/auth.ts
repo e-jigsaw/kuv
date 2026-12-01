@@ -19,7 +19,8 @@ export const user = pgTable("user", {
 // ShareX 等で使う API キー
 export const apikey = pgTable("apikey", {
   id: uuid("id").primaryKey().defaultRandom(),
-  key: text("key").notNull().unique(),
+  keyHash: text("key_hash").notNull().unique(), // key の SHA-256（平文は保存しない）
+  keyPrefix: text("key_prefix").notNull(), // key の先頭 6 文字（一覧の表示用）
   userId: uuid("user_id")
     .notNull()
     .references(() => user.id, { onDelete: "cascade" }),

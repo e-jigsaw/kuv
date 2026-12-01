@@ -1,9 +1,9 @@
-import { apikey } from "@kuv/shared";
 import type { Hono } from "hono";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { createApp } from "../app";
 import { createMemoryBlobStore } from "../services/blob-store";
 import { hashPassword } from "../auth/password";
+import { createApikey } from "../db/apikey-queries";
 import { seedAdmin, startTestDb, type TestDb } from "../test/db";
 import type { AppBindings } from "../types";
 
@@ -17,11 +17,7 @@ beforeAll(async () => {
   const hash = await hashPassword("hunter2");
   const adminId = await seedAdmin(tdb.db, "admin", hash);
   // apikey を1つ仕込む
-  await tdb.db.insert(apikey).values({
-    key: "testkey123",
-    userId: adminId,
-    name: "test",
-  });
+  await createApikey(tdb.db, adminId, "test", "testkey123");
 
   app = createApp(tdb.db, createMemoryBlobStore());
 });
@@ -56,11 +52,11 @@ test("me without auth returns 401", async () => {
   expect(res.status).toBe(401);
 });
 
-test("me with apikey query returns the admin user", async () => {
+test("me ignores an apikey in the query (401, last_used unchanged)", async () => {
   const res = await app.request("/api/auth/me?key=testkey123");
-  expect(res.status).toBe(200);
-  const json = (await res.json()) as { user: { username: string } };
-  expect(json.user.username).toBe("admin");
+  expect(res.status).toBe(401);
+  const { rows } = await tdb.pool.query("select last_used from apikey");
+  expect(rows).toEqual([{ last_used: null }]);
 });
 
 test("me with apikey header returns the admin user", async () => {
@@ -68,6 +64,8 @@ test("me with apikey header returns the admin user", async () => {
     headers: { Authorization: "Api-Key testkey123" },
   });
   expect(res.status).toBe(200);
+  const json = (await res.json()) as { user: { username: string } };
+  expect(json.user.username).toBe("admin");
 });
 
 test("me with the login cookie returns the admin user", async () => {

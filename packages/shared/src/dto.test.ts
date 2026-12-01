@@ -14,9 +14,10 @@ test("insertUserSchema rejects a missing username", () => {
   expect(parsed.success).toBe(false);
 });
 
-test("insertApikeySchema requires userId, key, name", () => {
+test("insertApikeySchema requires userId, keyHash, keyPrefix, name", () => {
   const ok = insertApikeySchema.safeParse({
-    key: "k",
+    keyHash: "h",
+    keyPrefix: "p",
     userId: "00000000-0000-0000-0000-000000000000",
     name: "sharex",
   });

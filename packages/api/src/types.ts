@@ -7,5 +7,7 @@ export interface AppBindings {
     db: Db;
     blob: BlobStore;
     user: AuthUser | null;
+    // user を認証した方法。未認証なら null
+    authMethod: "session" | "apikey" | null;
   };
 }

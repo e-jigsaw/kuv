@@ -16,15 +16,23 @@ export interface TestDb {
   teardown: () => Promise<void>;
 }
 
+export interface Migration {
+  file: string;
+  sql: string;
+}
+
 // migration SQL（packages/shared/drizzle/NNNN_*.sql）をファイル名順に全部読む
-function readMigrationSqls(): string[] {
+export function readMigrations(): Migration[] {
   const here = dirname(fileURLToPath(import.meta.url));
   const drizzleDir = join(here, "../../../shared/drizzle");
   const files = readdirSync(drizzleDir)
     .filter((f) => /^\d{4}_.*\.sql$/.test(f))
     .sort();
   if (files.length === 0) throw new Error("migration SQL not found in " + drizzleDir);
-  return files.map((f) => readFileSync(join(drizzleDir, f), "utf8"));
+  return files.map((file) => ({
+    file,
+    sql: readFileSync(join(drizzleDir, file), "utf8"),
+  }));
 }
 
 export async function startTestDb(): Promise<TestDb> {
@@ -32,7 +40,7 @@ export async function startTestDb(): Promise<TestDb> {
   const pool = new pg.Pool({ connectionString: container.getConnectionUri() });
 
   // migration を番号順に適用（"--> statement-breakpoint" は SQL コメントなので無視される）
-  for (const sql of readMigrationSqls()) {
+  for (const { sql } of readMigrations()) {
     await pool.query(sql);
   }
 

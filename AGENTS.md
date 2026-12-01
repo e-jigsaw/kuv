@@ -42,7 +42,11 @@ env の読み取りは `packages/api/src/env.ts` に集約されている。`KUV
 
 ## Notes
 
-- 認証は JWT cookie（`kuv_jwt`、`packages/api/src/middleware/auth.ts`）と API key ヘッダ。
+- 認証は JWT cookie（`kuv_jwt`、`packages/api/src/middleware/auth.ts`）と API key ヘッダ（`Authorization: Api-Key <key>`）。両方あれば cookie を優先する。`?key=` では認証できない（下の署名付き URL は API key を使わない別の仕組み）。
+- API key は SHA-256（`key_hash`）と先頭 6 文字（`key_prefix`）だけを DB に保存する。key の全体を返すのは作成時のレスポンスの 1 回だけで、後からは取り出せない。`/api/apikey` の一覧・作成・削除には cookie でのログインが必要で、API key だけだと 403。
+- API key のハッシュ化は、`0003_apikey_hash.sql` → 新しいコードをデプロイ → 今ある key と新しく作った key で動作確認 → `0004_drop_apikey_plaintext.sql` の順に適用する。どちらも `psql -1 -v ON_ERROR_STOP=1 -f <file>` で、1 ファイルを 1 トランザクションで流す。
+  - `0003` だけなら前のコードも動く。ただし、`0003` の後に前のコードで作った key は、`0004` を適用するまで新しいコードでは使えない。新しいコードで作った key は、前のコードに戻すと使えない。
+  - `0004` は平文の `key` 列を消すので、適用した後は前のコードに戻せない。変換できない行があれば失敗し、平文は残る。
 - 認証無しで読ませる署名付き URL は `POST /api/image/:id/signed-url`（要認証、所有者は見ない）が発行する。TTL は 600 秒で、通るのは `GET /i/*` だけ。鍵は `KUV_JWT_SECRET` から導出するので、変えると発行済み URL は無効になる。
 - `GET /i/*` の変換パラメータは `w`（`320` / `640` / `960`）、`fit`（`square` のみ、`w` と併用）、`q`（`50` / `75` / `90`、出力が JPEG / WebP / AVIF の時だけ）。それ以外の値や `variant` との併用は 400。cookie か API key の認証が必要で、署名付き URL では使えない（署名が有効でも 401）。
 - 形式変換とリサイズ後の画像（derivative）はリクエスト時に生成して保存する。生成済みなら master は読まない。無い時の master の読み込みと変換は、プロセス内で同時 2 件まで（`packages/api/src/routes/i.ts`）。

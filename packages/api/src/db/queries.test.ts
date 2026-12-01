@@ -1,6 +1,7 @@
-import { apikey } from "@kuv/shared";
 import { afterAll, beforeAll, expect, test } from "vitest";
+import { hashApikey } from "../auth/apikey";
 import { seedAdmin, startTestDb, type TestDb } from "../test/db";
+import { createApikey } from "./apikey-queries";
 import { getUserById, getUserByUsername, resolveApikey, updatePassword } from "./queries";
 
 let t: TestDb;
@@ -36,22 +37,25 @@ test("getUserById returns null for an unknown id", async () => {
 });
 
 test("resolveApikey resolves the owning user and bumps last_used", async () => {
-  await t.db
-    .insert(apikey)
-    .values({ key: "secret-key", userId: adminId, name: "test" });
+  const { id } = await createApikey(t.db, adminId, "test", "secret-key");
 
   const u = await resolveApikey(t.db, "secret-key");
   expect(u).toEqual({ id: adminId, username: "admin" });
 
   const [row] = await t.pool.query(
-    "select last_used from apikey where key = $1",
-    ["secret-key"],
+    "select last_used from apikey where id = $1",
+    [id],
   ).then((r) => r.rows);
   expect(row.last_used).not.toBe(null);
 });
 
 test("resolveApikey returns null for an unknown key", async () => {
   expect(await resolveApikey(t.db, "no-such-key")).toBe(null);
+});
+
+test("resolveApikey does not accept the stored hash as a key", async () => {
+  await createApikey(t.db, adminId, "hash-as-key", "another-secret-key");
+  expect(await resolveApikey(t.db, hashApikey("another-secret-key"))).toBe(null);
 });
 
 test("updatePassword replaces the stored hash", async () => {
