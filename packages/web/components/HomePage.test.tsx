@@ -29,7 +29,14 @@ function page(over: Partial<{ images: typeof image[]; total: number; page: numbe
 test("renders the provided images", () => {
   render(<HomePage data={page()} />);
   const img = screen.getByAltText("cat.png") as HTMLImageElement;
-  expect(img.src).toContain("/i/img1");
+  expect(img.getAttribute("src")).toBe("/i/img1.webp?w=640&fit=square&q=75");
+  expect(img.getAttribute("srcset")).toBe(
+    "/i/img1.webp?w=320&fit=square&q=75 320w, /i/img1.webp?w=640&fit=square&q=75 640w, /i/img1.webp?w=960&fit=square&q=75 960w",
+  );
+  expect(img.getAttribute("sizes")).toBe(
+    "(min-width: 64rem) calc((100vw - 128px) / 6), (min-width: 48rem) calc((100vw - 96px) / 4), (min-width: 40rem) calc((100vw - 80px) / 3), calc((100vw - 64px) / 2)",
+  );
+  expect(img.getAttribute("loading")).toBe("lazy");
 });
 
 test("shows page x / total and disables Prev on first page", () => {

@@ -3,6 +3,22 @@ import { navigate } from "vike/client/router";
 import { uploadImage } from "../lib/api";
 import type { ImageListPage } from "../lib/api";
 
+// 一覧用サムネイルの幅。API が受け付ける値 (320 / 640 / 960) に合わせる。
+const THUMB_WIDTHS = [320, 640, 960];
+const THUMB_DEFAULT_WIDTH = 640;
+
+// グリッドの列数 (Tailwind の breakpoint) と余白・gap から出した 1 枚の表示幅。
+const THUMB_SIZES = [
+  "(min-width: 64rem) calc((100vw - 128px) / 6)",
+  "(min-width: 48rem) calc((100vw - 96px) / 4)",
+  "(min-width: 40rem) calc((100vw - 80px) / 3)",
+  "calc((100vw - 64px) / 2)",
+].join(", ");
+
+function thumbUrl(id: string, w: number): string {
+  return `/i/${id}.webp?w=${w}&fit=square&q=75`;
+}
+
 export function HomePage({ data }: { data: ImageListPage }) {
   const { images, total, page, pageSize } = data;
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
@@ -52,7 +68,9 @@ export function HomePage({ data }: { data: ImageListPage }) {
             className="group overflow-hidden rounded border border-neutral-800"
           >
             <img
-              src={im.links.view}
+              src={thumbUrl(im.id, THUMB_DEFAULT_WIDTH)}
+              srcSet={THUMB_WIDTHS.map((w) => `${thumbUrl(im.id, w)} ${w}w`).join(", ")}
+              sizes={THUMB_SIZES}
               alt={im.file_name}
               loading="lazy"
               className="aspect-square w-full object-cover transition group-hover:opacity-80"
