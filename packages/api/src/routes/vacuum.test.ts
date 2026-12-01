@@ -23,6 +23,7 @@ let app: Hono<AppBindings>;
 let blob: BlobStore;
 let cookie: string;
 let apikey: string;
+let logSpy: ReturnType<typeof vi.spyOn>;
 
 beforeAll(async () => {
   process.env.KUV_JWT_SECRET = "test-secret";
@@ -51,12 +52,15 @@ afterAll(async () => {
 });
 
 beforeEach(() => {
+  // 完了ログでテスト出力が汚れないようにしつつ、内容を確かめられるようにする
+  logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
   blob = createMemoryBlobStore();
   app = createApp(tdb.db, blob);
 });
 
 // vacuum は DB 全体が対象なので、次のテストの件数に混ざらないように毎回消す
 afterEach(async () => {
+  logSpy.mockRestore();
   await tdb.pool.query("delete from image");
 });
 
@@ -103,8 +107,18 @@ test("vacuum without auth returns 401 and deletes nothing", async () => {
   const { id, objectKey } = await addDerivative(15);
   const res = await app.request(VACUUM, { method: "POST" });
   expect(res.status).toBe(401);
+  // 完了ログは認証に通った実行だけ
+  expect(logSpy).not.toHaveBeenCalled();
   expect(await derivativeCount(id)).toBe(1);
   expect(await blob.head(objectKey)).not.toBe(null);
+});
+
+test("a successful vacuum logs the counts once", async () => {
+  await addDerivative(15);
+  const res = await app.request(VACUUM, { method: "POST", headers: { Cookie: cookie } });
+  expect(res.status).toBe(200);
+  expect(await res.json()).toEqual({ deleted: 1, failed: 0 });
+  expect(logSpy).toHaveBeenCalledExactlyOnceWith("derivative vacuum finished: deleted=1 failed=0");
 });
 
 test.each([
@@ -167,6 +181,8 @@ test("a DB error returns 500", async () => {
     const res = await app.request(VACUUM, { method: "POST", headers: { Cookie: cookie } });
     expect(res.status).toBe(500);
     expect(errorSpy).toHaveBeenCalledExactlyOnceWith(error);
+    // 失敗した実行では完了ログを出さない
+    expect(logSpy).not.toHaveBeenCalled();
   } finally {
     errorSpy.mockRestore();
     deleteRowMock.mockReset();
