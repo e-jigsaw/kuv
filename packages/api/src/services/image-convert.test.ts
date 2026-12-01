@@ -202,3 +202,77 @@ test("a transform still flattens transparency onto white for jpeg", async () => 
   expect(data[1]).toBeGreaterThan(200);
   expect(data[2]).toBeGreaterThan(200);
 });
+
+// 保存上は 800x400、EXIF の向きは 6（表示時に時計回り 90 度）の JPEG。200px 角のブロックを並べる。
+//   保存上:               表示:
+//   黒 | 赤 | 緑 | 黄      黒 黒
+//   黒 | 青 | 白 | 黄      青 赤
+//                          白 緑
+//                          黄 黄
+async function orientation6(): Promise<Buffer> {
+  const rows = [
+    ["#000000", "#ff0000", "#00ff00", "#ffff00"],
+    ["#000000", "#0000ff", "#ffffff", "#ffff00"],
+  ];
+  return sharp({ create: { width: 800, height: 400, channels: 3, background: "#000000" } })
+    .composite(
+      rows.flatMap((row, y) =>
+        row.map((background, x) => ({
+          input: { create: { width: 200, height: 200, channels: 3 as const, background } },
+          left: x * 200,
+          top: y * 200,
+        })),
+      ),
+    )
+    .withMetadata({ orientation: 6 })
+    .jpeg()
+    .toBuffer();
+}
+
+// 四隅から 10px 内側の色を、左上・右上・左下・右下の順に返す（非可逆圧縮の誤差は 2 値化で吸収する）
+async function corners(buf: Buffer): Promise<string[]> {
+  const names: Record<string, string> = {
+    "000": "black",
+    "100": "red",
+    "010": "green",
+    "001": "blue",
+    "110": "yellow",
+    "111": "white",
+  };
+  const { data, info } = await sharp(buf).raw().toBuffer({ resolveWithObject: true });
+  const right = info.width - 11;
+  const bottom = info.height - 11;
+  return [[10, 10], [right, 10], [10, bottom], [right, bottom]].map(([x, y]) => {
+    const i = (y! * info.width + x!) * info.channels;
+    const bits = [0, 1, 2].map((c) => (data[i + c]! > 127 ? "1" : "0")).join("");
+    return names[bits] ?? bits;
+  });
+}
+
+test.each([
+  ["w", { w: 320 }, [320, 640], ["black", "black", "yellow", "yellow"]],
+  // 幅の上限は表示の向き（幅 400）にかかるので、縮小されない
+  ["w above the upright width", { w: 640 }, [400, 800], ["black", "black", "yellow", "yellow"]],
+  ["q", { q: 75 }, [400, 800], ["black", "black", "yellow", "yellow"]],
+  // 表示の向きの中央を切り抜くので、上下の黒と黄は残らない
+  ["square", { w: 320, fit: "square" }, [320, 320], ["blue", "red", "white", "green"]],
+  ["square above the short side", { w: 640, fit: "square" }, [400, 400], ["blue", "red", "white", "green"]],
+] as const)("applies the EXIF orientation with %s", async (_name, transform, dims, colors) => {
+  const input = await orientation6();
+  expect(await sharp(input).metadata()).toMatchObject({ width: 800, height: 400, orientation: 6 });
+  const out = await convertImage(input, "image/webp", transform);
+  expect(await size(out)).toEqual(dims);
+  expect(await corners(out)).toEqual(colors);
+  // 向きのタグが残ると、ブラウザでもう一度回転してしまう
+  expect((await sharp(out).metadata()).orientation).toBeUndefined();
+});
+
+test.each([
+  ["no transform", undefined],
+  ["an empty transform", {}],
+])("does not apply the EXIF orientation with %s", async (_name, transform) => {
+  const out = await convertImage(await orientation6(), "image/webp", transform);
+  expect(await size(out)).toEqual([800, 400]);
+  expect(await corners(out)).toEqual(["black", "yellow", "black", "yellow"]);
+  expect((await sharp(out).metadata()).orientation).toBeUndefined();
+});

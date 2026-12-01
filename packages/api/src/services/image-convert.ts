@@ -5,7 +5,7 @@ import type { ImageTransform } from "./image-transform";
 
 // master buffer を対象形式に変換する。
 // 指定が無ければ形式変換のみ。アニメ対応形式（webp/gif）へは {animated:true} でフレーム保持、png/jpeg/avif へは 1 フレーム目に潰れる。
-// 指定（w / fit / q）が 1 つでもあれば、出力形式を問わず 1 フレーム目の静止画にする。拡大はしない。
+// 指定（w / fit / q）が 1 つでもあれば、出力形式を問わず 1 フレーム目の静止画にし、EXIF の向きを反映する。拡大はしない。
 export async function convertImage(
   buf: Buffer,
   targetMime: SupportedMime,
@@ -16,6 +16,8 @@ export async function convertImage(
   const animatedOut =
     targetMime === "image/webp" || targetMime === "image/gif";
   let pipeline = sharp(buf, { animated: animatedOut && !transformed });
+  // 移行した master には EXIF の向きが残っていることがある。出力ではタグが消えるので、先に画素へ反映する
+  if (transformed) pipeline = pipeline.autoOrient();
   if (w !== undefined) {
     if (fit === "square") {
       // cover + withoutEnlargement は片辺が足りないと正方形にならないので、一辺を自分で決める

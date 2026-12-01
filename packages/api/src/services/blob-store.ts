@@ -30,7 +30,7 @@ export function fileKey(imageId: string, variant: ImageVariant): string {
   return `${imageId}/${variant}`;
 }
 
-// image_derivative の key（key は derivativeKey(mime) の値）
+// image_derivative の key（key は derivativeKey(mime, transform) の値）
 export function derivativeBlobKey(imageId: string, key: string): string {
   return `${imageId}/d/${key}`;
 }
