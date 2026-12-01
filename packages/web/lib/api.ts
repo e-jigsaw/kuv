@@ -22,9 +22,15 @@ export interface ImageListPage {
 export interface ApikeyEntry {
   id: string;
   name: string;
-  key: string;
+  // 先頭 6 文字。0004 の前に旧コードで作られた key は null
+  key_prefix: string | null;
   created: string;
   last_used: string | null;
+}
+
+// 作成直後のレスポンスだけが key の全体を持つ
+export interface CreatedApikey extends ApikeyEntry {
+  key: string;
 }
 
 export interface Settings {

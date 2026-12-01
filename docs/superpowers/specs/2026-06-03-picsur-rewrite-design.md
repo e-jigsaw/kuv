@@ -3,6 +3,7 @@
 - 日付: 2026-06-03
 - 対象 repo: `e-jigsaw/Picsur`（据え置き、旧コードは `archive/` へ退避）
 - ステータス: 設計承認済み → 実装計画(writing-plans)へ
+- 注記: この文書の API key の記述 (`?key=` での認証、key の平文保存と表示) は古い。現行の仕様は AGENTS.md に従う。新しい設計は rill の `kuv` / `2026-12-02-apikey-hardening`。
 
 ## 背景と目的
 

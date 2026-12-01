@@ -283,3 +283,27 @@ describe("serve", () => {
     }
   });
 });
+
+describe("API key in the query", () => {
+  test("?key= does not open /i/*, and a valid signed URL still works with it", async () => {
+    const id = await upload(await uniqueImage("png", 31), "image/png");
+    const created = await app.request("/api/apikey", {
+      method: "POST",
+      headers: { Cookie: cookie, "content-type": "application/json" },
+      body: JSON.stringify({ name: "query" }),
+    });
+    expect(created.status).toBe(200);
+    const { key } = ((await created.json()) as { apikey: { key: string } }).apikey;
+
+    expect((await app.request(`/i/${id}?key=${key}`)).status).toBe(401);
+    const header = await app.request(`/i/${id}`, {
+      headers: { Authorization: `Api-Key ${key}` },
+    });
+    expect(header.status).toBe(200);
+
+    const signed = await app.request(`${(await issue(id)).url}&key=${key}`);
+    expect(signed.status).toBe(200);
+    // key ではなく署名で通っている
+    expect(signed.headers.get("cache-control")).toBe("private, no-store");
+  });
+});

@@ -1,11 +1,12 @@
 import { apikey } from "@kuv/shared";
 import { and, desc, eq } from "drizzle-orm";
+import { apikeyPrefix, hashApikey } from "../auth/apikey";
 import type { Db } from "../db";
 
 export interface ApikeyEntry {
   id: string;
   name: string;
-  key: string;
+  keyPrefix: string;
   created: Date;
   lastUsed: Date | null;
 }
@@ -13,12 +14,12 @@ export interface ApikeyEntry {
 const entryColumns = {
   id: apikey.id,
   name: apikey.name,
-  key: apikey.key,
+  keyPrefix: apikey.keyPrefix,
   created: apikey.created,
   lastUsed: apikey.lastUsed,
 };
 
-// 自分の apikey 一覧（created desc）。key は平文保存方式（旧実装踏襲）なのでそのまま返す。
+// 自分の apikey 一覧（created desc）。
 export async function listApikeys(
   db: Db,
   userId: string,
@@ -30,6 +31,7 @@ export async function listApikeys(
     .orderBy(desc(apikey.created));
 }
 
+// 保存するのは key のハッシュと先頭の文字だけ。key の全体は呼び出し側しか持たない。
 export async function createApikey(
   db: Db,
   userId: string,
@@ -38,7 +40,12 @@ export async function createApikey(
 ): Promise<ApikeyEntry> {
   const [row] = await db
     .insert(apikey)
-    .values({ userId, name, key })
+    .values({
+      userId,
+      name,
+      keyHash: hashApikey(key),
+      keyPrefix: apikeyPrefix(key),
+    })
     .returning(entryColumns);
   return row!;
 }
