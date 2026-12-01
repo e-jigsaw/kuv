@@ -1,9 +1,12 @@
 import { MIME_TO_EXT, PAGE_SIZE, type SupportedMime } from "@kuv/shared";
 import { Hono } from "hono";
+import { SIGNED_URL_TTL_SECONDS, signImageUrl } from "../auth/signed-url";
+import { env } from "../env";
 import { requireAuth } from "../middleware/auth";
 import {
   findImageById,
   findImageForUser,
+  getImageFile,
   getSettings,
   listImages,
 } from "../db/image-queries";
@@ -54,6 +57,26 @@ imageRoutes.get("/:id", requireAuth, async (c) => {
     created: row.created,
     master_filetype: row.masterFiletype,
     links: links(row.id, row.masterFiletype),
+  });
+});
+
+// 署名付き URL の発行（要認証）。所有者は見ない（GET /i/:id の読み取り権限に揃える）。
+// original があればそれ、無ければ master を指す。
+imageRoutes.post("/:id/signed-url", requireAuth, async (c) => {
+  const id = c.req.param("id");
+  const original = await getImageFile(c.var.db, id, "original");
+  const file = original ?? (await getImageFile(c.var.db, id, "master"));
+  if (!file) return c.json({ error: "not found" }, 404);
+  const variant = original ? "original" : "master";
+  const ext = MIME_TO_EXT[file.filetype as SupportedMime];
+  const exp = Math.floor(Date.now() / 1000) + SIGNED_URL_TTL_SECONDS;
+  const sig = signImageUrl({ id, ext, variant, exp }, env.jwtSecret());
+  const variantQuery = variant === "original" ? "variant=original&" : "";
+  return c.json({
+    url: `/i/${id}.${ext}?${variantQuery}exp=${exp}&sig=${sig}`,
+    expires_at: new Date(exp * 1000).toISOString(),
+    variant,
+    filetype: file.filetype,
   });
 });
 
