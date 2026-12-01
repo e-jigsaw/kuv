@@ -1,5 +1,5 @@
 import type { Hono } from "hono";
-import { afterAll, beforeAll, expect, test } from "vitest";
+import { afterAll, afterEach, beforeAll, expect, test, vi } from "vitest";
 import sharp from "sharp";
 import { settings } from "@kuv/shared";
 import { createApp } from "../app";
@@ -22,6 +22,10 @@ beforeAll(async () => {
   blob = createMemoryBlobStore();
   app = createApp(tdb.db, blob);
   cookie = await loginCookie();
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
 });
 
 afterAll(async () => {
@@ -324,6 +328,8 @@ test.each([
   ["avif truncated without exif", truncatedAvif],
   ["avif with a corrupted mdat", corruptedMdatAvif],
 ])("uploading a %s returns 415", async (_name, make) => {
+  // 再エンコード失敗のログをテスト出力に出さない
+  vi.spyOn(console, "error").mockImplementation(() => {});
   const res = await app.request("/api/image", {
     method: "POST",
     headers: { Cookie: cookie },
