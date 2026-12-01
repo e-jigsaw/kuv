@@ -70,3 +70,9 @@ test("uploads a selected file then navigates to page 1", async () => {
   expect(uploadPath).toBe("/api/image");
   expect(uploadInit.body).toBeInstanceOf(FormData);
 });
+
+test("the upload input accepts avif", () => {
+  render(<HomePage data={page()} />);
+  const input = screen.getByLabelText("Upload", { selector: "input" }) as HTMLInputElement;
+  expect(input.accept.split(",")).toContain("image/avif");
+});

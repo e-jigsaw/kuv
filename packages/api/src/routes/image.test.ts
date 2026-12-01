@@ -1,11 +1,12 @@
 import type { Hono } from "hono";
-import { afterAll, beforeAll, expect, test } from "vitest";
+import { afterAll, afterEach, beforeAll, expect, test, vi } from "vitest";
 import sharp from "sharp";
 import { settings } from "@kuv/shared";
 import { createApp } from "../app";
 import { createMemoryBlobStore, fileKey, type BlobStore } from "../services/blob-store";
 import { hashPassword } from "../auth/password";
 import { fixture } from "../test/fixtures";
+import { corruptedMdatAvif, stillAvif, truncatedAvif } from "../test/avif";
 import { seedAdmin, startTestDb, type TestDb } from "../test/db";
 import type { AppBindings } from "../types";
 
@@ -21,6 +22,10 @@ beforeAll(async () => {
   blob = createMemoryBlobStore();
   app = createApp(tdb.db, blob);
   cookie = await loginCookie();
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
 });
 
 afterAll(async () => {
@@ -303,4 +308,32 @@ test("get one returns 404 for an unknown id", async () => {
     headers: { Cookie: cookie },
   });
   expect(res.status).toBe(404);
+});
+
+test("upload a still avif returns an .avif direct link", async () => {
+  const res = await app.request("/api/image", {
+    method: "POST",
+    headers: { Cookie: cookie },
+    body: form(await stillAvif(), "s.avif", "image/avif"),
+  });
+  expect(res.status).toBe(200);
+  const json = (await res.json()) as { id: string; links: { direct: string } };
+  expect(json.links.direct).toBe(`/i/${json.id}.avif`);
+});
+
+test.each([
+  ["animated avif", async () => fixture("anim.avif")],
+  ["truncated avif", async () => (await stillAvif()).subarray(0, -20)],
+  ["10-bit avif", async () => fixture("still-10bit.avif")],
+  ["avif truncated without exif", truncatedAvif],
+  ["avif with a corrupted mdat", corruptedMdatAvif],
+])("uploading a %s returns 415", async (_name, make) => {
+  // 再エンコード失敗のログをテスト出力に出さない
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  const res = await app.request("/api/image", {
+    method: "POST",
+    headers: { Cookie: cookie },
+    body: form(Buffer.from(await make()), "x.avif", "image/avif"),
+  });
+  expect(res.status).toBe(415);
 });

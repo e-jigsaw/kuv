@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import type { SupportedMime } from "@kuv/shared";
 import sharp from "sharp";
-import { OUTPUT_FORMAT } from "./image-ingest";
+import { encodeAs } from "./image-ingest";
 
 // derivative の cache key（設計: key = sha256(対象mime)）
 export function derivativeKey(targetMime: SupportedMime): string {
@@ -9,7 +9,7 @@ export function derivativeKey(targetMime: SupportedMime): string {
 }
 
 // master buffer を対象形式に変換する（形式変換のみ、編集無し）。
-// アニメ対応形式（webp/gif）へは {animated:true} でフレーム保持、png/jpeg へは 1 フレーム目に潰れる。
+// アニメ対応形式（webp/gif）へは {animated:true} でフレーム保持、png/jpeg/avif へは 1 フレーム目に潰れる。
 export async function convertImage(
   buf: Buffer,
   targetMime: SupportedMime,
@@ -21,5 +21,5 @@ export async function convertImage(
   if (targetMime === "image/jpeg") {
     pipeline = pipeline.flatten({ background: { r: 255, g: 255, b: 255 } });
   }
-  return pipeline.toFormat(OUTPUT_FORMAT[targetMime]).toBuffer();
+  return encodeAs(pipeline, targetMime).toBuffer();
 }

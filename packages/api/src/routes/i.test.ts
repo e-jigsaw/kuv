@@ -12,6 +12,7 @@ import {
 import { derivativeKey } from "../services/image-convert";
 import { hashPassword } from "../auth/password";
 import { fixture } from "../test/fixtures";
+import { stillAvif } from "../test/avif";
 import { seedAdmin, startTestDb, type TestDb } from "../test/db";
 import type { AppBindings } from "../types";
 
@@ -305,4 +306,22 @@ describe("variant=original", () => {
     });
     expect(res.status).toBe(400);
   });
+});
+
+test("serves a still avif master as image/avif", async () => {
+  const id = await upload(await stillAvif(), "s.avif", "image/avif");
+  const res = await app.request(`/i/${id}.avif`, { headers: { Cookie: cookie } });
+  expect(res.status).toBe(200);
+  expect(res.headers.get("content-type")).toBe("image/avif");
+  const stored = await blob.get(fileKey(id, "master"));
+  expect(Buffer.compare(Buffer.from(await res.arrayBuffer()), stored!)).toBe(0);
+});
+
+test("converts an animated webp to a still avif on request", async () => {
+  const id = await upload(await fixture("anim.webp"), "a.webp", "image/webp");
+  const res = await app.request(`/i/${id}.avif`, { headers: { Cookie: cookie } });
+  expect(res.status).toBe(200);
+  expect(res.headers.get("content-type")).toBe("image/avif");
+  const meta = await sharp(Buffer.from(await res.arrayBuffer())).metadata();
+  expect(meta.height).toBe(8);
 });

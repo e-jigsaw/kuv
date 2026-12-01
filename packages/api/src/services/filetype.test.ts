@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
 import { fixture } from "../test/fixtures";
+import { stillAvif } from "../test/avif";
 import { detectImageType } from "./filetype";
 
 test("detects a still png as image/png, not animated", async () => {
@@ -37,4 +38,20 @@ test("returns null for a corrupt buffer that has PNG magic bytes but invalid bod
 test("detects a still webp as image/webp, not animated", async () => {
   const r = await detectImageType(await fixture("still.webp"));
   expect(r).toEqual({ mime: "image/webp", animated: false });
+});
+
+test("detects a still avif as image/avif, not animated", async () => {
+  const r = await detectImageType(await stillAvif());
+  expect(r).toEqual({ mime: "image/avif", animated: false });
+});
+
+test("returns null for an animated avif", async () => {
+  const r = await detectImageType(await fixture("anim.avif"));
+  expect(r).toBe(null);
+});
+
+test("returns null for a truncated avif", async () => {
+  const still = await stillAvif();
+  const r = await detectImageType(still.subarray(0, still.length - 20));
+  expect(r).toBe(null);
 });

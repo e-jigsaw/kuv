@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import sharp from "sharp";
 import { expect, test } from "vitest";
 import { fixture } from "../test/fixtures";
+import { stillAvif } from "../test/avif";
 import { convertImage, derivativeKey } from "./image-convert";
 
 test("derivativeKey is the sha256 hex of the target mime", () => {
@@ -56,4 +57,28 @@ test("flattens an animated gif to a still jpeg (first frame)", async () => {
   const meta = await sharp(out).metadata();
   expect(meta.format).toBe("jpeg");
   expect(meta.pages ?? 1).toBe(1);
+});
+
+test("converts a png to a valid avif", async () => {
+  const out = await convertImage(await fixture("red.png"), "image/avif");
+  const meta = await sharp(out).metadata();
+  expect(meta.format).toBe("heif");
+  expect(meta.compression).toBe("av1");
+});
+
+test.each([
+  ["image/png", "png"],
+  ["image/jpeg", "jpeg"],
+  ["image/webp", "webp"],
+  ["image/gif", "gif"],
+] as const)("converts a still avif to %s", async (mime, format) => {
+  const out = await convertImage(await stillAvif(), mime);
+  expect((await sharp(out).metadata()).format).toBe(format);
+});
+
+test.each(["anim.webp", "anim.gif"])("flattens %s to a still avif (first frame)", async (name) => {
+  const out = await convertImage(await fixture(name), "image/avif");
+  const meta = await sharp(out).metadata();
+  expect(meta.width).toBe(8);
+  expect(meta.height).toBe(8);
 });
