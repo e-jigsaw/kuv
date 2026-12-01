@@ -1,7 +1,9 @@
 import { createHash } from "node:crypto";
 import sharp from "sharp";
-import { expect, test } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 import { fixture } from "../test/fixtures";
+import { corruptedMdatAvif, stillAvif, truncatedAvif } from "../test/avif";
+import { detectImageType } from "./filetype";
 import { encodeAs, hashBuffer, processImage } from "./image-ingest";
 
 test("hashBuffer is the sha256 hex of the input", async () => {
@@ -60,16 +62,6 @@ test("processImage returns null for an unsupported buffer", async () => {
   expect(r).toBe(null);
 });
 
-// 半透明かつ EXIF 付きの静止画 AVIF
-async function stillAvif(): Promise<Buffer> {
-  return sharp({
-    create: { width: 12, height: 8, channels: 4, background: { r: 255, g: 0, b: 0, alpha: 0.5 } },
-  })
-    .withExif({ IFD0: { Artist: "kuv" } })
-    .avif()
-    .toBuffer();
-}
-
 test("processImage re-encodes a still avif, stripping exif and keeping alpha", async () => {
   const buf = await stillAvif();
   expect((await sharp(buf).metadata()).exif).toBeDefined();
@@ -105,4 +97,30 @@ test("encodeAs uses quality 80 / effort 2 for avif only", async () => {
   const def = await sharp(png).avif().toBuffer();
   expect(Buffer.compare(out, tuned)).toBe(0);
   expect(Buffer.compare(out, def)).not.toBe(0);
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+// detectImageType は通るが、再エンコードでデコードに失敗する AVIF
+test.each([
+  ["10-bit avif", async () => fixture("still-10bit.avif")],
+  ["avif truncated without exif", truncatedAvif],
+  ["avif with a corrupted mdat", corruptedMdatAvif],
+])("processImage returns null for an undecodable %s", async (_name, make) => {
+  const buf = await make();
+  // 再エンコードの経路まで進むことの確認
+  expect(await detectImageType(buf)).toEqual({ mime: "image/avif", animated: false });
+  const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+  expect(await processImage(buf, false)).toBe(null);
+  expect(spy).toHaveBeenCalledTimes(1);
+});
+
+test("processImage still throws when re-encoding a non-avif fails", async () => {
+  const png = await fixture("red.png");
+  const buf = png.subarray(0, png.length - 20);
+  // 再エンコードの経路まで進むことの確認
+  expect(await detectImageType(buf)).not.toBe(null);
+  await expect(processImage(buf, false)).rejects.toThrow();
 });

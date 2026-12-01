@@ -36,6 +36,7 @@ export function hashBuffer(buf: Buffer): string {
 
 // 元形式を維持したまま再エンコードし exif/metadata を除去（アニメはフレーム保持）。
 // 非対応形式なら null。
+// 判定を通っても再エンコードでデコードできない AVIF（10/12-bit、画像データが壊れたもの）も null。
 export async function processImage(
   buf: Buffer,
   keepOriginal: boolean,
@@ -44,10 +45,18 @@ export async function processImage(
   if (!detected) return null;
 
   // sharp は withMetadata() 未指定時にメタデータを strip する（デフォルト動作）。
-  const masterData = await encodeAs(
-    sharp(buf, { animated: true }),
-    detected.mime,
-  ).toBuffer();
+  let masterData: Buffer;
+  try {
+    masterData = await encodeAs(
+      sharp(buf, { animated: true }),
+      detected.mime,
+    ).toBuffer();
+  } catch (err) {
+    // AVIF だけは、デコードできない入力を非対応として扱う（他の形式は今までどおり例外）。
+    if (detected.mime !== "image/avif") throw err;
+    console.error("avif の再エンコードに失敗した:", err);
+    return null;
+  }
 
   const result: IngestResult = {
     id: hashBuffer(buf),

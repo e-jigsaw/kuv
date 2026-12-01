@@ -12,6 +12,7 @@ import {
 import { derivativeKey } from "../services/image-convert";
 import { hashPassword } from "../auth/password";
 import { fixture } from "../test/fixtures";
+import { stillAvif } from "../test/avif";
 import { seedAdmin, startTestDb, type TestDb } from "../test/db";
 import type { AppBindings } from "../types";
 
@@ -306,16 +307,6 @@ describe("variant=original", () => {
     expect(res.status).toBe(400);
   });
 });
-
-// 半透明かつ EXIF 付きの静止画 AVIF
-async function stillAvif(): Promise<Buffer> {
-  return sharp({
-    create: { width: 12, height: 8, channels: 4, background: { r: 255, g: 0, b: 0, alpha: 0.5 } },
-  })
-    .withExif({ IFD0: { Artist: "kuv" } })
-    .avif()
-    .toBuffer();
-}
 
 test("serves a still avif master as image/avif", async () => {
   const id = await upload(await stillAvif(), "s.avif", "image/avif");

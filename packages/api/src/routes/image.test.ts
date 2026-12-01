@@ -6,6 +6,7 @@ import { createApp } from "../app";
 import { createMemoryBlobStore, fileKey, type BlobStore } from "../services/blob-store";
 import { hashPassword } from "../auth/password";
 import { fixture } from "../test/fixtures";
+import { corruptedMdatAvif, stillAvif, truncatedAvif } from "../test/avif";
 import { seedAdmin, startTestDb, type TestDb } from "../test/db";
 import type { AppBindings } from "../types";
 
@@ -305,16 +306,6 @@ test("get one returns 404 for an unknown id", async () => {
   expect(res.status).toBe(404);
 });
 
-// 半透明かつ EXIF 付きの静止画 AVIF
-async function stillAvif(): Promise<Buffer> {
-  return sharp({
-    create: { width: 12, height: 8, channels: 4, background: { r: 255, g: 0, b: 0, alpha: 0.5 } },
-  })
-    .withExif({ IFD0: { Artist: "kuv" } })
-    .avif()
-    .toBuffer();
-}
-
 test("upload a still avif returns an .avif direct link", async () => {
   const res = await app.request("/api/image", {
     method: "POST",
@@ -329,6 +320,9 @@ test("upload a still avif returns an .avif direct link", async () => {
 test.each([
   ["animated avif", async () => fixture("anim.avif")],
   ["truncated avif", async () => (await stillAvif()).subarray(0, -20)],
+  ["10-bit avif", async () => fixture("still-10bit.avif")],
+  ["avif truncated without exif", truncatedAvif],
+  ["avif with a corrupted mdat", corruptedMdatAvif],
 ])("uploading a %s returns 415", async (_name, make) => {
   const res = await app.request("/api/image", {
     method: "POST",

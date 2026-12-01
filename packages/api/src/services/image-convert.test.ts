@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import sharp from "sharp";
 import { expect, test } from "vitest";
 import { fixture } from "../test/fixtures";
+import { stillAvif } from "../test/avif";
 import { convertImage, derivativeKey } from "./image-convert";
 
 test("derivativeKey is the sha256 hex of the target mime", () => {
@@ -57,16 +58,6 @@ test("flattens an animated gif to a still jpeg (first frame)", async () => {
   expect(meta.format).toBe("jpeg");
   expect(meta.pages ?? 1).toBe(1);
 });
-
-// 半透明かつ EXIF 付きの静止画 AVIF
-async function stillAvif(): Promise<Buffer> {
-  return sharp({
-    create: { width: 12, height: 8, channels: 4, background: { r: 255, g: 0, b: 0, alpha: 0.5 } },
-  })
-    .withExif({ IFD0: { Artist: "kuv" } })
-    .avif()
-    .toBuffer();
-}
 
 test("converts a png to a valid avif", async () => {
   const out = await convertImage(await fixture("red.png"), "image/avif");

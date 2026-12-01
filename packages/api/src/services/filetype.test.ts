@@ -1,6 +1,6 @@
-import sharp from "sharp";
 import { expect, test } from "vitest";
 import { fixture } from "../test/fixtures";
+import { stillAvif } from "../test/avif";
 import { detectImageType } from "./filetype";
 
 test("detects a still png as image/png, not animated", async () => {
@@ -39,16 +39,6 @@ test("detects a still webp as image/webp, not animated", async () => {
   const r = await detectImageType(await fixture("still.webp"));
   expect(r).toEqual({ mime: "image/webp", animated: false });
 });
-
-// 半透明かつ EXIF 付きの静止画 AVIF
-async function stillAvif(): Promise<Buffer> {
-  return sharp({
-    create: { width: 12, height: 8, channels: 4, background: { r: 255, g: 0, b: 0, alpha: 0.5 } },
-  })
-    .withExif({ IFD0: { Artist: "kuv" } })
-    .avif()
-    .toBuffer();
-}
 
 test("detects a still avif as image/avif, not animated", async () => {
   const r = await detectImageType(await stillAvif());
