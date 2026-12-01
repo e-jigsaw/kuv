@@ -1,6 +1,9 @@
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { apiDelete, apiGet, apiPost } from "../lib/api";
-import type { ApikeyEntry } from "../lib/api";
+import type { ApikeyEntry, CreatedApikey } from "../lib/api";
+
+// ISO 文字列の先頭 10 文字 (日付) だけ出す。SSR とブラウザでタイムゾーンが違っても表示がずれない
+const day = (iso: string) => iso.slice(0, 10);
 
 export function ApikeyManager({
   initialKeys,
@@ -9,7 +12,31 @@ export function ApikeyManager({
 }) {
   const [keys, setKeys] = useState<ApikeyEntry[]>(initialKeys);
   const [error, setError] = useState<string | null>(null);
-  const [copiedId, setCopiedId] = useState<string | null>(null);
+  // 作成直後の key の全体。一覧とは別にここだけで持ち、Dismiss か削除の成功でだけ消す
+  const [created, setCreated] = useState<CreatedApikey | null>(null);
+  const [copied, setCopied] = useState(false);
+  const [issuing, setIssuing] = useState(false);
+  // 再描画前の連続クリックを止める (disabled は次の描画まで効かない)
+  const issuingRef = useRef(false);
+  // コピー操作の世代。Dismiss や次のコピーで進めて、遅れて届いた結果を捨てる
+  const copySeq = useRef(0);
+  const copiedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const clearCopiedTimer = () => {
+    if (copiedTimer.current !== null) {
+      clearTimeout(copiedTimer.current);
+      copiedTimer.current = null;
+    }
+  };
+
+  useEffect(() => clearCopiedTimer, []);
+
+  const clearCreated = () => {
+    copySeq.current += 1;
+    clearCopiedTimer();
+    setCopied(false);
+    setCreated(null);
+  };
 
   const reload = useCallback(async () => {
     try {
@@ -23,12 +50,23 @@ export function ApikeyManager({
   }, []);
 
   const onIssue = async () => {
+    if (issuingRef.current) return;
+    issuingRef.current = true;
+    setIssuing(true);
     setError(null);
     try {
-      await apiPost("/api/apikey", {});
+      const { apikey } = await apiPost<{ apikey: CreatedApikey }>(
+        "/api/apikey",
+        {},
+      );
+      // 一覧の更新より先に表示する。更新に失敗しても key は残る
+      setCreated(apikey);
       await reload();
     } catch {
       setError("failed to issue a key");
+    } finally {
+      issuingRef.current = false;
+      setIssuing(false);
     }
   };
 
@@ -37,16 +75,29 @@ export function ApikeyManager({
     setError(null);
     try {
       await apiDelete(`/api/apikey/${k.id}`);
+      if (created?.id === k.id) clearCreated();
       await reload();
     } catch {
       setError("failed to revoke the key");
     }
   };
 
-  const onCopy = async (k: ApikeyEntry) => {
-    await navigator.clipboard.writeText(k.key);
-    setCopiedId(k.id);
-    setTimeout(() => setCopiedId(null), 1500);
+  const onCopy = async () => {
+    if (!created) return;
+    const seq = ++copySeq.current;
+    clearCopiedTimer();
+    setError(null);
+    setCopied(false);
+    try {
+      // http など clipboard が無い環境では TypeError になり、下の catch に入る
+      await navigator.clipboard.writeText(created.key);
+      if (seq !== copySeq.current) return;
+      setCopied(true);
+      copiedTimer.current = setTimeout(() => setCopied(false), 1500);
+    } catch {
+      if (seq !== copySeq.current) return;
+      setError("failed to copy the key");
+    }
   };
 
   return (
@@ -55,12 +106,38 @@ export function ApikeyManager({
         <button
           type="button"
           onClick={onIssue}
-          className="rounded bg-blue-600 px-3 py-1.5 text-sm font-medium hover:bg-blue-500"
+          disabled={issuing || created !== null}
+          className="rounded bg-blue-600 px-3 py-1.5 text-sm font-medium hover:bg-blue-500 disabled:opacity-50"
         >
           New key
         </button>
         {error && <span className="text-sm text-red-400">{error}</span>}
       </div>
+      {created && (
+        <div className="flex flex-col gap-2 rounded border border-yellow-700 px-3 py-2 text-sm">
+          <p className="text-yellow-400">This key is shown only once.</p>
+          <code className="select-all break-all font-mono text-xs">
+            {created.key}
+          </code>
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={onCopy}
+              className="rounded bg-blue-600 px-3 py-1 text-xs font-medium hover:bg-blue-500"
+            >
+              Copy
+            </button>
+            <button
+              type="button"
+              onClick={clearCreated}
+              className="text-xs text-neutral-400 hover:text-neutral-100"
+            >
+              Dismiss
+            </button>
+            {copied && <span className="text-xs text-green-400">copied!</span>}
+          </div>
+        </div>
+      )}
       <ul className="flex flex-col gap-2">
         {keys.map((k) => (
           <li
@@ -68,14 +145,13 @@ export function ApikeyManager({
             className="flex items-center gap-3 rounded border border-neutral-800 px-3 py-2 text-sm"
           >
             <span className="w-32 truncate font-medium">{k.name}</span>
-            <button
-              type="button"
-              onClick={() => onCopy(k)}
-              className="flex-1 truncate text-left font-mono text-xs text-neutral-400 hover:text-neutral-100"
-              title="Copy key"
-            >
-              {copiedId === k.id ? "copied!" : k.key}
-            </button>
+            <span className="font-mono text-xs text-neutral-400">
+              {k.key_prefix === null ? "—" : `${k.key_prefix}…`}
+            </span>
+            <span className="text-xs text-neutral-500">{day(k.created)}</span>
+            <span className="flex-1 text-xs text-neutral-500">
+              {k.last_used ? day(k.last_used) : "never"}
+            </span>
             <button
               type="button"
               onClick={() => onRevoke(k)}
