@@ -319,3 +319,102 @@ test("does not call the API when revoke is not confirmed", () => {
   fireEvent.click(screen.getByRole("button", { name: "Revoke" }));
   expect(fetchMock).not.toHaveBeenCalled();
 });
+
+test("a late revoke of an old key does not erase the newly created key", async () => {
+  vi.stubGlobal("confirm", vi.fn().mockReturnValue(true));
+  setClipboard({ writeText: vi.fn().mockResolvedValue(undefined) });
+  const del = deferred<Response>();
+  fetchMock
+    .mockResolvedValueOnce(json({ apikey: created1 })) // A の作成
+    .mockResolvedValueOnce(json({ apikeys: [entry2] }))
+    .mockReturnValueOnce(del.promise) // A の DELETE (保留)
+    .mockResolvedValueOnce(json({ apikey: created2 })) // B の作成
+    .mockResolvedValueOnce(json({ apikeys: [entry2] }))
+    .mockResolvedValueOnce(json({ apikeys: [entry2] })); // DELETE 後の一覧
+  render(<ApikeyManager initialKeys={[]} />);
+
+  fireEvent.click(newKeyButton());
+  await screen.findByText(FULL1);
+  await screen.findByText("ZZZZYY…");
+  fireEvent.click(screen.getByRole("button", { name: "Revoke" }));
+  fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+  fireEvent.click(newKeyButton());
+  await screen.findByText(FULL2);
+  fireEvent.click(screen.getByRole("button", { name: "Copy" }));
+  await screen.findByText("copied!");
+
+  await act(async () => {
+    del.resolve(json({ ok: true }));
+  });
+  await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(6));
+  expect(screen.getByText(FULL2)).toBeDefined();
+  expect(screen.getByText("This key is shown only once.")).toBeDefined();
+  expect(screen.getByText("copied!")).toBeDefined();
+});
+
+test("New key is allowed again after Dismiss even while the list reload is pending", async () => {
+  const list1 = deferred<Response>();
+  fetchMock
+    .mockResolvedValueOnce(json({ apikey: created1 }))
+    .mockReturnValueOnce(list1.promise)
+    .mockResolvedValueOnce(json({ apikey: created2 }))
+    .mockResolvedValueOnce(json({ apikeys: [entry1] }));
+  render(<ApikeyManager initialKeys={[entry1]} />);
+
+  fireEvent.click(newKeyButton());
+  await screen.findByText(FULL1);
+  expect(newKeyButton().disabled).toBe(true);
+  fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+  expect(newKeyButton().disabled).toBe(false);
+  fireEvent.click(newKeyButton());
+  await screen.findByText(FULL2);
+  expect(fetchMock.mock.calls.filter((c) => c[1]?.method === "POST")).toHaveLength(2);
+
+  await act(async () => {
+    list1.resolve(json({ apikeys: [entry1] }));
+  });
+});
+
+test("a failed reload while the key is shown still reports the error and keeps the key", async () => {
+  const list1 = deferred<Response>();
+  fetchMock
+    .mockResolvedValueOnce(json({ apikey: created1 }))
+    .mockReturnValueOnce(list1.promise);
+  render(<ApikeyManager initialKeys={[]} />);
+
+  fireEvent.click(newKeyButton());
+  await screen.findByText(FULL1);
+  await act(async () => {
+    list1.resolve(json({ error: "x" }, 500));
+  });
+  expect(screen.getByText("failed to load api keys")).toBeDefined();
+  expect(screen.getByText(FULL1)).toBeDefined();
+});
+
+test.each([
+  ["succeeds", () => json({ apikeys: [entry1] })],
+  ["fails", () => json({ error: "x" }, 500)],
+])("a reload that finishes after a newer one is ignored when it %s", async (_n, older) => {
+  vi.stubGlobal("confirm", vi.fn().mockReturnValue(true));
+  const list1 = deferred<Response>();
+  fetchMock
+    .mockResolvedValueOnce(json({ apikey: created1 }))
+    .mockReturnValueOnce(list1.promise) // 古い一覧 (保留)
+    .mockResolvedValueOnce(json({ ok: true })) // sharex の DELETE
+    .mockResolvedValueOnce(json({ apikeys: [entry2] })); // 新しい一覧
+  render(<ApikeyManager initialKeys={[entry1]} />);
+
+  fireEvent.click(newKeyButton());
+  await screen.findByText(FULL1);
+  fireEvent.click(screen.getByRole("button", { name: "Revoke" }));
+  await waitFor(() => expect(screen.queryByText("sharex")).toBeNull());
+  await waitFor(() => expect(screen.getByText("new")).toBeDefined());
+
+  await act(async () => {
+    list1.resolve(older());
+  });
+  expect(screen.queryByText("sharex")).toBeNull();
+  expect(screen.getByText("new")).toBeDefined();
+  expect(screen.queryByText("failed to load api keys")).toBeNull();
+  expect(screen.getByText(FULL1)).toBeDefined();
+});

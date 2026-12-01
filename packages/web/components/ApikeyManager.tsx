@@ -18,6 +18,10 @@ export function ApikeyManager({
   const [issuing, setIssuing] = useState(false);
   // 再描画前の連続クリックを止める (disabled は次の描画まで効かない)
   const issuingRef = useRef(false);
+  // 今表示している key。非同期処理の完了時に「いま」の値と照らすための ref (state は古い render の値になる)
+  const createdRef = useRef<CreatedApikey | null>(null);
+  // 一覧の取得の世代。最新以外の結果とエラーは捨てる
+  const reloadSeq = useRef(0);
   // コピー操作の世代。Dismiss や次のコピーで進めて、遅れて届いた結果を捨てる
   const copySeq = useRef(0);
   const copiedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -31,7 +35,13 @@ export function ApikeyManager({
 
   useEffect(() => clearCopiedTimer, []);
 
+  const showCreated = (k: CreatedApikey) => {
+    createdRef.current = k;
+    setCreated(k);
+  };
+
   const clearCreated = () => {
+    createdRef.current = null;
     copySeq.current += 1;
     clearCopiedTimer();
     setCopied(false);
@@ -39,18 +49,21 @@ export function ApikeyManager({
   };
 
   const reload = useCallback(async () => {
+    const seq = ++reloadSeq.current;
     try {
       const { apikeys } = await apiGet<{ apikeys: ApikeyEntry[] }>(
         "/api/apikey",
       );
+      if (seq !== reloadSeq.current) return;
       setKeys(apikeys);
     } catch {
+      if (seq !== reloadSeq.current) return;
       setError("failed to load api keys");
     }
   }, []);
 
   const onIssue = async () => {
-    if (issuingRef.current) return;
+    if (issuingRef.current || createdRef.current) return;
     issuingRef.current = true;
     setIssuing(true);
     setError(null);
@@ -59,15 +72,18 @@ export function ApikeyManager({
         "/api/apikey",
         {},
       );
-      // 一覧の更新より先に表示する。更新に失敗しても key は残る
-      setCreated(apikey);
-      await reload();
+      // 一覧の更新より先に表示する。更新に失敗しても key は残る。
+      // createdRef を先に入れてから issuingRef を外すので、間に隙間は無い
+      showCreated(apikey);
     } catch {
       setError("failed to issue a key");
+      return;
     } finally {
       issuingRef.current = false;
       setIssuing(false);
     }
+    // 一覧の更新は POST の完了とは切り離す (遅くても Dismiss 後に作り直せる)
+    await reload();
   };
 
   const onRevoke = async (k: ApikeyEntry) => {
@@ -75,7 +91,8 @@ export function ApikeyManager({
     setError(null);
     try {
       await apiDelete(`/api/apikey/${k.id}`);
-      if (created?.id === k.id) clearCreated();
+      // 完了時点で表示中の key と比べる (クリック時の created は古いことがある)
+      if (createdRef.current?.id === k.id) clearCreated();
       await reload();
     } catch {
       setError("failed to revoke the key");
