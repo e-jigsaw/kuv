@@ -21,9 +21,13 @@ export async function mutexFallBack<O>(
   // 自分が fallback を開始する
   const fallBackPromise = fallBackFunc();
   fallBackMap[key] = fallBackPromise;
-  fallBackPromise.finally(() => {
+  // 後片付けは成功・失敗どちらでも行う。この Promise 自体は reject させない
+  // （reject すると未処理扱いになり Node がプロセスごと落ちる）。
+  // 呼び出し側と待機側には元の fallBackPromise 経由で元のエラーが届く。
+  const cleanup = () => {
     delete fallBackMap[key];
-  });
+  };
+  fallBackPromise.then(cleanup, cleanup);
 
   return fallBackPromise;
 }

@@ -1,4 +1,4 @@
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { mutexFallBack } from "./mutex-fallback";
 
 test("returns the main value without calling fallback when main hits", async () => {
@@ -66,4 +66,20 @@ test("different keys do not block each other", async () => {
   expect(a).toBe("ka");
   expect(b).toBe("kb");
   expect(calls).toBe(2);
+});
+
+test("a failed fallback rejects only its caller and can be retried", async () => {
+  const unhandled = vi.fn();
+  process.on("unhandledRejection", unhandled);
+  try {
+    const fail = async (): Promise<string> => {
+      throw new Error("boom");
+    };
+    await expect(mutexFallBack("kf", async () => null, fail)).rejects.toThrow("boom");
+    await new Promise((r) => setTimeout(r, 20));
+    expect(unhandled).not.toHaveBeenCalled();
+    expect(await mutexFallBack("kf", async () => null, async () => "ok")).toBe("ok");
+  } finally {
+    process.off("unhandledRejection", unhandled);
+  }
 });
