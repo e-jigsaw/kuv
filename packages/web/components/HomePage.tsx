@@ -1,7 +1,7 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { navigate } from "vike/client/router";
 import { uploadImage } from "../lib/api";
-import type { ImageListPage } from "../lib/api";
+import type { ImageEntry, ImageListPage } from "../lib/api";
 
 // 一覧用サムネイルの幅。API が受け付ける値 (320 / 640 / 960) に合わせる。
 const THUMB_WIDTHS = [320, 640, 960];
@@ -17,6 +17,39 @@ const THUMB_SIZES = [
 
 function thumbUrl(id: string, w: number): string {
   return `/i/${id}.webp?w=${w}&fit=square&q=75`;
+}
+
+// 軽い画像を表示できない時（変換できない master や変換の失敗）は、元の画像に 1 度だけ切り替える。
+// 失敗の状態は画像ごとに持つ（一覧側で画像 id を key にして、別の画像に引き継がない）。
+function Thumbnail({ image }: { image: ImageEntry }) {
+  const ref = useRef<HTMLImageElement>(null);
+  const [failed, setFailed] = useState(false);
+
+  // SSR した画像はハイドレーション前に失敗することがあり、その error は onError に届かない。
+  // 読み込み前の lazy 画像は complete が false なので、ここでは切り替わらない。
+  useEffect(() => {
+    const img = ref.current;
+    if (img?.complete && img.naturalWidth === 0) setFailed(true);
+  }, []);
+
+  const source = failed
+    ? { src: image.links.view }
+    : {
+        src: thumbUrl(image.id, THUMB_DEFAULT_WIDTH),
+        srcSet: THUMB_WIDTHS.map((w) => `${thumbUrl(image.id, w)} ${w}w`).join(", "),
+        sizes: THUMB_SIZES,
+      };
+
+  return (
+    <img
+      ref={ref}
+      {...source}
+      onError={() => setFailed(true)}
+      alt={image.file_name}
+      loading="lazy"
+      className="aspect-square w-full object-cover transition group-hover:opacity-80"
+    />
+  );
 }
 
 export function HomePage({ data }: { data: ImageListPage }) {
@@ -67,14 +100,7 @@ export function HomePage({ data }: { data: ImageListPage }) {
             href={`/image/${im.id}`}
             className="group overflow-hidden rounded border border-neutral-800"
           >
-            <img
-              src={thumbUrl(im.id, THUMB_DEFAULT_WIDTH)}
-              srcSet={THUMB_WIDTHS.map((w) => `${thumbUrl(im.id, w)} ${w}w`).join(", ")}
-              sizes={THUMB_SIZES}
-              alt={im.file_name}
-              loading="lazy"
-              className="aspect-square w-full object-cover transition group-hover:opacity-80"
-            />
+            <Thumbnail image={im} />
             <p className="truncate px-2 py-1 text-xs text-neutral-400">
               {im.file_name}
             </p>

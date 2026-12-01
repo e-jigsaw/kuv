@@ -1,4 +1,5 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { renderToString } from "react-dom/server";
 import { afterEach, expect, test, vi } from "vitest";
 import { HomePage } from "./HomePage";
 
@@ -10,6 +11,8 @@ vi.stubGlobal("fetch", fetchMock);
 
 afterEach(() => {
   cleanup();
+  // stubImageState の差し替えを元に戻す
+  vi.restoreAllMocks();
   fetchMock.mockReset();
   navigateMock.mockReset();
 });
@@ -82,4 +85,131 @@ test("the upload input accepts avif", () => {
   render(<HomePage data={page()} />);
   const input = screen.getByLabelText("Upload", { selector: "input" }) as HTMLInputElement;
   expect(input.accept.split(",")).toContain("image/avif");
+});
+
+const image2 = {
+  ...image,
+  id: "img2",
+  file_name: "dog.png",
+  links: { view: "/i/img2", direct: "/i/img2.png" },
+};
+const image3 = {
+  ...image,
+  id: "img3",
+  file_name: "bird.png",
+  links: { view: "/i/img3", direct: "/i/img3.png" },
+};
+
+const FAILED = { complete: true, naturalWidth: 0 };
+const PENDING = { complete: false, naturalWidth: 0 };
+const LOADED = { complete: true, naturalWidth: 320 };
+
+// jsdom は画像を読み込まないので、読み込み状態を alt ごとに差し替える
+function stubImageState(states: Record<string, typeof FAILED>) {
+  const stateOf = (img: HTMLImageElement) => {
+    const state = states[img.alt];
+    if (!state) throw new Error(`no image state for ${img.alt}`);
+    return state;
+  };
+  vi.spyOn(HTMLImageElement.prototype, "complete", "get").mockImplementation(function (
+    this: HTMLImageElement,
+  ) {
+    return stateOf(this).complete;
+  });
+  vi.spyOn(HTMLImageElement.prototype, "naturalWidth", "get").mockImplementation(function (
+    this: HTMLImageElement,
+  ) {
+    return stateOf(this).naturalWidth;
+  });
+}
+
+function expectThumbnail(img: HTMLElement, id: string) {
+  expect(img.getAttribute("src")).toBe(`/i/${id}.webp?w=640&fit=square&q=75`);
+  expect(img.getAttribute("srcset")).toContain(`/i/${id}.webp?w=320&fit=square&q=75 320w`);
+  expect(img.hasAttribute("sizes")).toBe(true);
+}
+
+function expectFallback(img: HTMLElement, id: string) {
+  expect(img.getAttribute("src")).toBe(`/i/${id}`);
+  expect(img.hasAttribute("srcset")).toBe(false);
+  expect(img.hasAttribute("sizes")).toBe(false);
+}
+
+test("falls back to the view link only for the image whose thumbnail errors", () => {
+  render(<HomePage data={page({ images: [image, image2], total: 2 })} />);
+  const img = screen.getByAltText("cat.png");
+  const className = img.className;
+  expectThumbnail(img, "img1");
+
+  fireEvent.error(img);
+
+  const after = screen.getByAltText("cat.png");
+  expectFallback(after, "img1");
+  expect(after.className).toBe(className);
+  expect(after.getAttribute("loading")).toBe("lazy");
+  expectThumbnail(screen.getByAltText("dog.png"), "img2");
+});
+
+test("does not touch the image again when the fallback also errors", () => {
+  const { container } = render(<HomePage data={page()} />);
+  fireEvent.error(screen.getByAltText("cat.png"));
+  expectFallback(screen.getByAltText("cat.png"), "img1");
+
+  // 同じ URL を入れ直しても再リクエストになるので、値の比較ではなく DOM の変更が無いことを見る
+  const observer = new MutationObserver(() => {});
+  observer.observe(container, { attributes: true, childList: true, subtree: true });
+  fireEvent.error(screen.getByAltText("cat.png"));
+  const changes = observer.takeRecords();
+  observer.disconnect();
+
+  expect(changes).toEqual([]);
+  expectFallback(screen.getByAltText("cat.png"), "img1");
+});
+
+test("after hydration, falls back only for images that failed before it", () => {
+  const ui = <HomePage data={page({ images: [image, image2, image3], total: 3 })} />;
+  const container = document.createElement("div");
+  container.innerHTML = renderToString(ui);
+  document.body.appendChild(container);
+  const serverImg = screen.getByAltText("cat.png");
+  expectThumbnail(serverImg, "img1");
+  // ハイドレーション前の error は React に届かない
+  fireEvent.error(serverImg);
+  expectThumbnail(serverImg, "img1");
+  stubImageState({ "cat.png": FAILED, "dog.png": PENDING, "bird.png": LOADED });
+  const consoleError = vi.spyOn(console, "error");
+
+  render(ui, { container, hydrate: true });
+
+  // サーバの HTML を作り直さずに引き継いでいる
+  expect(screen.getByAltText("cat.png")).toBe(serverImg);
+  expect(consoleError).not.toHaveBeenCalled();
+  expectFallback(serverImg, "img1");
+  expectThumbnail(screen.getByAltText("dog.png"), "img2");
+  expectThumbnail(screen.getByAltText("bird.png"), "img3");
+});
+
+test("an image that has already failed at mount falls back", () => {
+  stubImageState({ "cat.png": FAILED });
+  render(<HomePage data={page()} />);
+  expectFallback(screen.getByAltText("cat.png"), "img1");
+});
+
+test.each([
+  ["pending", PENDING],
+  ["loaded", LOADED],
+])("a %s image keeps its thumbnail at mount", (_name, state) => {
+  stubImageState({ "cat.png": state });
+  render(<HomePage data={page()} />);
+  expectThumbnail(screen.getByAltText("cat.png"), "img1");
+});
+
+test("does not carry the fallback over to another image", () => {
+  const { rerender } = render(<HomePage data={page()} />);
+  fireEvent.error(screen.getByAltText("cat.png"));
+  expectFallback(screen.getByAltText("cat.png"), "img1");
+
+  rerender(<HomePage data={page({ images: [image2], page: 2 })} />);
+
+  expectThumbnail(screen.getByAltText("dog.png"), "img2");
 });
