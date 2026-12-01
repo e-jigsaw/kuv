@@ -1,10 +1,12 @@
 import type { Db } from "../db";
 import {
   deleteImage,
+  deleteStaleDerivative,
   findImageById,
   insertDerivative,
   insertImage,
   listImageBlobKeys,
+  listStaleDerivatives,
   type ImageMeta,
 } from "../db/image-queries";
 import { withKeyLock } from "../util/key-lock";
@@ -106,4 +108,37 @@ async function removeImageLocked(
     console.error(`failed to delete blobs for ${id}`, e);
   });
   return true;
+}
+
+// 最後の利用（last_read）からこの時間より長くたった derivative を vacuum で消す
+export const DERIVATIVE_RETENTION_MS = 14 * 24 * 60 * 60 * 1000;
+
+// 使われていない derivative の削除。順序は removeImage と同じく「DB delete → S3 delete」。
+// deleted は DB から消した件数、failed はそのうち S3 の削除に失敗した件数（孤児は許容）。
+// DB の失敗は例外のまま返す。
+export async function vacuumDerivatives(
+  db: Db,
+  blob: BlobStore,
+  now: Date = new Date(),
+): Promise<{ deleted: number; failed: number }> {
+  const cutoff = new Date(now.getTime() - DERIVATIVE_RETENTION_MS);
+  let deleted = 0;
+  let failed = 0;
+  for (const { id, imageId, key } of await listStaleDerivatives(db, cutoff)) {
+    // 同じ画像の並行 saveDerivative / removeImage と直列化する
+    // （S3 の削除が終わる前に同じ key で保存されると、新しい object を消してしまうため）
+    await withKeyLock(`image:${imageId}`, async () => {
+      // 一覧を取った後に使われた行や、もう無い行は何もしない
+      if (!(await deleteStaleDerivative(db, id, cutoff))) return;
+      deleted++;
+      const objectKey = derivativeBlobKey(imageId, key);
+      try {
+        await blob.delete([objectKey]);
+      } catch (e) {
+        failed++;
+        console.error(`failed to delete derivative blob ${objectKey}`, e);
+      }
+    });
+  }
+  return { deleted, failed };
 }

@@ -47,5 +47,6 @@ env の読み取りは `packages/api/src/env.ts` に集約されている。`KUV
 - `GET /i/*` の変換パラメータは `w`（`320` / `640` / `960`）、`fit`（`square` のみ、`w` と併用）、`q`（`50` / `75` / `90`、出力が JPEG / WebP / AVIF の時だけ）。それ以外の値や `variant` との併用は 400。cookie か API key の認証が必要で、署名付き URL では使えない（署名が有効でも 401）。
 - 形式変換とリサイズ後の画像（derivative）はリクエスト時に生成して保存する。生成済みなら master は読まない。無い時の master の読み込みと変換は、プロセス内で同時 2 件まで（`packages/api/src/routes/i.ts`）。
 - 画像バイナリは S3 互換ストレージに格納（`packages/api/src/services/blob-store.ts`）。key は `<image_id>/<variant>` と `<image_id>/d/<derivative key>`。DB には実バイトを持たない（旧 bytea 格納と移行 CLI は 2026-10 に削除済み、経緯は git 履歴の `deploy/OBJECT-STORAGE.md`）。
+- 最後の利用（`last_read`）から 14 日より長くたった derivative は、Windmill の `f/kuv/vacuum_derivatives` が毎週月曜 4:30 JST に `POST /api/image/derivatives/vacuum`（要認証）を呼んで消す。消しても次のリクエストで作り直される。画像ごとのロックは API のプロセス内でしか効かないので、DB / S3 を外から直接消さない。
 - 本番 DB は外部の PostgreSQL（接続先は `.env` の `KUV_DB_*` で指定）。compose の postgres は dev 専用 (`docker compose up -d postgres`)。
 - デプロイは docker-compose（Caddy + api + web。DB は外部 PostgreSQL）。稼働中の旧 Picsur CT からの blue-green 移行手順は rewrite-design spec の「Phase 5 の移行戦略」を参照。

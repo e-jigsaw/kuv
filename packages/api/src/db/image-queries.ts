@@ -1,6 +1,6 @@
 import { image, imageDerivative, imageFile, settings } from "@kuv/shared";
 import type { ImageVariant } from "@kuv/shared";
-import { and, count, desc, eq } from "drizzle-orm";
+import { and, count, desc, eq, lt } from "drizzle-orm";
 import type { Db } from "../db";
 import { derivativeBlobKey, fileKey } from "../services/blob-store";
 
@@ -228,6 +228,38 @@ export async function insertDerivative(
     .insert(imageDerivative)
     .values({ imageId, key, filetype })
     .onConflictDoNothing();
+}
+
+export interface StaleDerivative {
+  id: string;
+  imageId: string;
+  key: string;
+}
+
+// last_read が cutoff より前の derivative を全部返す（ちょうど cutoff の行は含めない）
+export async function listStaleDerivatives(db: Db, cutoff: Date): Promise<StaleDerivative[]> {
+  return db
+    .select({
+      id: imageDerivative.id,
+      imageId: imageDerivative.imageId,
+      key: imageDerivative.key,
+    })
+    .from(imageDerivative)
+    .where(lt(imageDerivative.lastRead, cutoff));
+}
+
+// last_read が cutoff より前なら削除。消えたら true。
+// getDerivative はロックを取らずに last_read を更新するので、確認と削除を 1 つの DELETE で行う。
+export async function deleteStaleDerivative(
+  db: Db,
+  id: string,
+  cutoff: Date,
+): Promise<boolean> {
+  const deleted = await db
+    .delete(imageDerivative)
+    .where(and(eq(imageDerivative.id, id), lt(imageDerivative.lastRead, cutoff)))
+    .returning({ id: imageDerivative.id });
+  return deleted.length > 0;
 }
 
 // 画像に紐づく object key を全部返す（削除時に BlobStore から消すため）
