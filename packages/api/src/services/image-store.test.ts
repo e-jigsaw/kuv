@@ -2,7 +2,7 @@ import { afterAll, beforeAll, expect, test, vi } from "vitest";
 import { seedAdmin, startTestDb, type TestDb } from "../test/db";
 import { insertDerivative } from "../db/image-queries";
 import { createMemoryBlobStore, type BlobStore } from "./blob-store";
-import { removeImage, saveImage } from "./image-store";
+import { removeImage, saveDerivative, saveImage } from "./image-store";
 
 let t: TestDb;
 let adminId: string;
@@ -124,4 +124,71 @@ test("removeImage still succeeds when blob.delete fails", async () => {
   spy.mockRestore();
   const { rows } = await t.pool.query("select count(*)::int as n from image where id = $1", ["r3"]);
   expect(rows[0].n).toBe(0);
+});
+
+const webp = (b: number[]) => ({ filetype: "image/webp" as const, data: Buffer.from(b) });
+
+async function derivativeCount(id: string): Promise<number> {
+  const { rows } = await t.pool.query(
+    "select count(*)::int as n from image_derivative where image_id = $1",
+    [id],
+  );
+  return rows[0].n;
+}
+
+test("saveDerivative stores the object and row, and removeImage deletes both", async () => {
+  const blob = createMemoryBlobStore();
+  await saveImage(t.db, blob, { id: "d1", userId: adminId, fileName: "d1.png" }, png([1]));
+
+  expect(await saveDerivative(t.db, blob, "d1", "dk", webp([3, 4]))).toBe(true);
+  expect(await blob.head("d1/d/dk")).toEqual({ size: 2 });
+  const { rows } = await t.pool.query(
+    "select key, filetype from image_derivative where image_id = $1",
+    ["d1"],
+  );
+  expect(rows).toEqual([{ key: "dk", filetype: "image/webp" }]);
+
+  expect(await removeImage(t.db, blob, "d1", adminId)).toBe(true);
+  expect(await blob.head("d1/d/dk")).toBe(null);
+  expect(await derivativeCount("d1")).toBe(0);
+});
+
+test("saveDerivative returns false without putting when the image does not exist", async () => {
+  const blob = createMemoryBlobStore();
+  const put = vi.spyOn(blob, "put");
+  try {
+    expect(await saveDerivative(t.db, blob, "d2", "dk", webp([3]))).toBe(false);
+    expect(put).not.toHaveBeenCalled();
+  } finally {
+    put.mockRestore();
+  }
+});
+
+test("removeImage waits for a running saveDerivative and leaves nothing behind", async () => {
+  const blob = createMemoryBlobStore();
+  await saveImage(t.db, blob, { id: "d3", userId: adminId, fileName: "d3.png" }, png([1]));
+
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const realPut = blob.put;
+  const put = vi.spyOn(blob, "put").mockImplementation(async (...args) => {
+    await gate;
+    return realPut(...args);
+  });
+  const ops: Promise<boolean>[] = [];
+  try {
+    ops.push(saveDerivative(t.db, blob, "d3", "dk", webp([3])));
+    ops.push(removeImage(t.db, blob, "d3", adminId));
+    await vi.waitFor(() => expect(put).toHaveBeenCalledTimes(1));
+    release();
+    expect(await Promise.all(ops)).toEqual([true, true]);
+    expect(await blob.head("d3/d/dk")).toBe(null);
+    expect(await derivativeCount("d3")).toBe(0);
+  } finally {
+    release();
+    await Promise.allSettled(ops);
+    put.mockRestore();
+  }
 });

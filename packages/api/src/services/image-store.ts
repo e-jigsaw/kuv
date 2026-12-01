@@ -2,12 +2,13 @@ import type { Db } from "../db";
 import {
   deleteImage,
   findImageById,
+  insertDerivative,
   insertImage,
   listImageBlobKeys,
   type ImageMeta,
 } from "../db/image-queries";
 import { withKeyLock } from "../util/key-lock";
-import { fileKey, type BlobStore } from "./blob-store";
+import { derivativeBlobKey, fileKey, type BlobStore } from "./blob-store";
 import type { IngestFile } from "./image-ingest";
 
 // アップロードの保存。順序は「S3 put → DB insert」。
@@ -60,6 +61,24 @@ async function saveImageLocked(
     }
     throw err;
   }
+}
+
+// derivative の保存。順序は saveImage と同じく「S3 put → DB insert」。
+// 元画像が無ければ（変換中に削除された場合など）何も保存せず false。S3 / DB の失敗は例外のまま返す。
+export async function saveDerivative(
+  db: Db,
+  blob: BlobStore,
+  imageId: string,
+  key: string,
+  file: IngestFile,
+): Promise<boolean> {
+  // 同じ id の並行 removeImage と直列化する（確認した後に削除されて object が残るのを防ぐため）
+  return withKeyLock(`image:${imageId}`, async () => {
+    if ((await findImageById(db, imageId)) === null) return false;
+    await blob.put(derivativeBlobKey(imageId, key), file.data, file.filetype);
+    await insertDerivative(db, imageId, key, file.filetype);
+    return true;
+  });
 }
 
 // 削除。順序は「DB delete（cascade）→ S3 best-effort delete」。
