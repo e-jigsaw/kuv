@@ -123,6 +123,26 @@ describe("issue", () => {
     }
   });
 
+  test("unmapped master filetype (qoi): issues an extensionless URL that serves", async () => {
+    const id = await upload(await uniqueImage("png", 14), "image/png");
+    await tdb.pool.query(
+      "update image_file set filetype = 'image/qoi' where image_id = $1 and variant = 'master'",
+      [id],
+    );
+    const issued = await issue(id);
+    expect(issued.filetype).toBe("image/qoi");
+    expect(issued.variant).toBe("master");
+    expect(issued.url).toMatch(new RegExp(`^/i/${id}\\?exp=\\d+&sig=[A-Za-z0-9_-]{43}$`));
+    const res = await app.request(issued.url);
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toBe("image/qoi");
+    const body = Buffer.from(await res.arrayBuffer());
+    expect(Buffer.compare(body, (await blob.get(fileKey(id, "master")))!)).toBe(0);
+    // 同じ署名は拡張子付きでは通らない
+    const q = new URL(issued.url, "http://x").search;
+    expect((await app.request(`/i/${id}.png${q}`)).status).toBe(401);
+  });
+
   test("expires 600 seconds after issue and expires_at matches exp", async () => {
     const id = await upload(await uniqueImage("png", 13), "image/png");
     const before = Date.now();
@@ -142,6 +162,12 @@ describe("serve", () => {
     const sig = signImageUrl({ id, ext: "png", variant: "master", exp }, SECRET);
     const res = await app.request(`/i/${id}.png?exp=${exp}&sig=${sig}`);
     expect(res.status).toBe(401);
+
+    // 同じ組み立てで未来の exp なら通る（401 は期限切れのみが原因）
+    const futureExp = Math.floor(Date.now() / 1000) + 60;
+    const futureSig = signImageUrl({ id, ext: "png", variant: "master", exp: futureExp }, SECRET);
+    const ok = await app.request(`/i/${id}.png?exp=${futureExp}&sig=${futureSig}`);
+    expect(ok.status).toBe(200);
   });
 
   test("tampered URLs return 401 without cookie", async () => {

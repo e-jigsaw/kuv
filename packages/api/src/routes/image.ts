@@ -68,12 +68,13 @@ imageRoutes.post("/:id/signed-url", requireAuth, async (c) => {
   const file = original ?? (await getImageFile(c.var.db, id, "master"));
   if (!file) return c.json({ error: "not found" }, 404);
   const variant = original ? "original" : "master";
-  const ext = MIME_TO_EXT[file.filetype as SupportedMime];
+  // 拡張子の対応が無い形式（qoi など）は拡張子無しの URL に署名する（配信側は ext "" で検証する）
+  const ext: string = MIME_TO_EXT[file.filetype as SupportedMime] ?? "";
   const exp = Math.floor(Date.now() / 1000) + SIGNED_URL_TTL_SECONDS;
   const sig = signImageUrl({ id, ext, variant, exp }, env.jwtSecret());
   const variantQuery = variant === "original" ? "variant=original&" : "";
   return c.json({
-    url: `/i/${id}.${ext}?${variantQuery}exp=${exp}&sig=${sig}`,
+    url: `/i/${id}${ext ? `.${ext}` : ""}?${variantQuery}exp=${exp}&sig=${sig}`,
     expires_at: new Date(exp * 1000).toISOString(),
     variant,
     filetype: file.filetype,

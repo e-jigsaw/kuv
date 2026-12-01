@@ -20,13 +20,13 @@ interface LoadedFile {
   data: Buffer;
 }
 
+// id は content-hash なので内容は不変。cookie / API key 認証の応答は長期キャッシュさせる
 const CACHE_AUTHED = "private, max-age=31536000, immutable";
 // 署名だけで通した応答は共有・再利用させない
 const CACHE_SIGNED = "private, no-store";
 
 function serve(c: Context<AppBindings>, filetype: string, data: Buffer, cacheControl: string) {
   c.header("Content-Type", filetype);
-  // id は content-hash なので内容は不変。認証必須なので private。
   c.header("Cache-Control", cacheControl);
   // 埋め込み用（設計どおり）
   c.header("Cross-Origin-Resource-Policy", "cross-origin");
