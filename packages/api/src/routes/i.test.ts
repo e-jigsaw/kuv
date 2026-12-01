@@ -9,7 +9,7 @@ import {
   fileKey,
   type BlobStore,
 } from "../services/blob-store";
-import { derivativeKey } from "../services/image-convert";
+import { derivativeKey } from "../services/image-transform";
 import { hashPassword } from "../auth/password";
 import { fixture } from "../test/fixtures";
 import { stillAvif } from "../test/avif";

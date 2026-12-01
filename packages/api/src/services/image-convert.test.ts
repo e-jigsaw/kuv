@@ -1,14 +1,8 @@
-import { createHash } from "node:crypto";
 import sharp from "sharp";
 import { expect, test } from "vitest";
 import { fixture } from "../test/fixtures";
 import { stillAvif } from "../test/avif";
-import { convertImage, derivativeKey } from "./image-convert";
-
-test("derivativeKey is the sha256 hex of the target mime", () => {
-  const expected = createHash("sha256").update("image/webp").digest("hex");
-  expect(derivativeKey("image/webp")).toBe(expected);
-});
+import { convertImage } from "./image-convert";
 
 test("converts a png to a valid webp", async () => {
   const buf = await fixture("red.png");
@@ -81,4 +75,130 @@ test.each(["anim.webp", "anim.gif"])("flattens %s to a still avif (first frame)"
   const meta = await sharp(out).metadata();
   expect(meta.width).toBe(8);
   expect(meta.height).toBe(8);
+});
+
+async function plain(width: number, height: number): Promise<Buffer> {
+  return sharp({
+    create: { width, height, channels: 3, background: { r: 10, g: 120, b: 200 } },
+  })
+    .png()
+    .toBuffer();
+}
+
+async function size(buf: Buffer) {
+  const m = await sharp(buf).metadata();
+  return [m.width, m.height];
+}
+
+test.each([
+  [1000, 400, { w: 640 }, [640, 256]],
+  [400, 1000, { w: 320 }, [320, 800]],
+  [200, 100, { w: 640 }, [200, 100]],
+  [1000, 400, { w: 320, fit: "square" }, [320, 320]],
+  [400, 1000, { w: 320, fit: "square" }, [320, 320]],
+  [1000, 400, { w: 640, fit: "square" }, [400, 400]],
+  [400, 1000, { w: 640, fit: "square" }, [400, 400]],
+  [200, 100, { w: 640, fit: "square" }, [100, 100]],
+  [2000, 1, { w: 320, fit: "square" }, [1, 1]],
+] as const)("resizes %ix%i with %j to %j", async (width, height, transform, expected) => {
+  const out = await convertImage(await plain(width, height), "image/webp", transform);
+  expect(await size(out)).toEqual(expected);
+});
+
+test("keeps at least one pixel of height for an extreme aspect ratio", async () => {
+  const out = await convertImage(await plain(2000, 1), "image/webp", { w: 320 });
+  const [w, h] = await size(out);
+  expect(w).toBe(320);
+  expect(h).toBeGreaterThanOrEqual(1);
+});
+
+async function stripes(vertical: boolean): Promise<Buffer> {
+  const colors = [
+    { r: 255, g: 0, b: 0 },
+    { r: 0, g: 255, b: 0 },
+    { r: 0, g: 0, b: 255 },
+  ];
+  const [width, height] = vertical ? [320, 960] : [960, 320];
+  return sharp({
+    create: { width, height, channels: 3, background: { r: 0, g: 0, b: 0 } },
+  })
+    .composite(
+      colors.map((c, i) => ({
+        input: { create: { width: 320, height: 320, channels: 3 as const, background: c } },
+        left: vertical ? 0 : i * 320,
+        top: vertical ? i * 320 : 0,
+      })),
+    )
+    .png()
+    .toBuffer();
+}
+
+test.each([
+  ["landscape", false, [[10, 160], [160, 160], [309, 160]]],
+  ["portrait", true, [[160, 10], [160, 160], [160, 309]]],
+] as const)("square crop takes the center of a %s image", async (_name, vertical, points) => {
+  const out = await convertImage(await stripes(vertical), "image/png", {
+    w: 320,
+    fit: "square",
+  });
+  const { data, info } = await sharp(out).raw().toBuffer({ resolveWithObject: true });
+  for (const [x, y] of points) {
+    const i = (y * info.width + x) * info.channels;
+    expect([data[i], data[i + 1], data[i + 2]]).toEqual([0, 255, 0]);
+  }
+});
+
+test("q makes the output smaller at a lower value", async () => {
+  const noise = await sharp({
+    create: {
+      width: 64,
+      height: 64,
+      channels: 3,
+      background: "black",
+      noise: { type: "gaussian", mean: 128, sigma: 30 },
+    },
+  })
+    .png()
+    .toBuffer();
+  const q50 = await convertImage(noise, "image/webp", { q: 50 });
+  const q90 = await convertImage(noise, "image/webp", { q: 90 });
+  expect(await size(q50)).toEqual([64, 64]);
+  expect(await size(q90)).toEqual([64, 64]);
+  expect(q50.length).toBeLessThan(q90.length);
+});
+
+test.each(["anim.gif", "anim.webp"])("a transform flattens %s to a still", async (name) => {
+  for (const mime of ["image/gif", "image/webp"] as const) {
+    const out = await convertImage(await fixture(name), mime, { w: 320 });
+    const meta = await sharp(out, { animated: true }).metadata();
+    expect(meta.width).toBe(8);
+    expect(meta.height).toBe(8);
+    expect(meta.pages ?? 1).toBe(1);
+  }
+});
+
+test("q alone flattens an animated webp to a still", async () => {
+  const out = await convertImage(await fixture("anim.webp"), "image/webp", { q: 75 });
+  const meta = await sharp(out, { animated: true }).metadata();
+  expect(meta.width).toBe(8);
+  expect(meta.height).toBe(8);
+  expect(meta.pages ?? 1).toBe(1);
+});
+
+test("an empty transform behaves like no transform", async () => {
+  const out = await convertImage(await fixture("anim.webp"), "image/gif", {});
+  expect((await sharp(out, { animated: true }).metadata()).pages).toBe(2);
+});
+
+test("a transform still flattens transparency onto white for jpeg", async () => {
+  const buf = await sharp({
+    create: { width: 8, height: 8, channels: 4, background: { r: 255, g: 0, b: 0, alpha: 0 } },
+  })
+    .png()
+    .toBuffer();
+  const out = await convertImage(buf, "image/jpeg", { w: 320 });
+  const { data } = await sharp(out).raw().toBuffer({ resolveWithObject: true });
+  expect(data[0]).toBeGreaterThan(200);
+  expect(data[1]).toBeGreaterThan(200);
+  expect(data[2]).toBeGreaterThan(200);
 });

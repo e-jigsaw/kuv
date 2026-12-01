@@ -7,7 +7,8 @@ import {
   insertDerivative,
 } from "../db/image-queries";
 import { derivativeBlobKey, fileKey } from "../services/blob-store";
-import { convertImage, derivativeKey } from "../services/image-convert";
+import { convertImage } from "../services/image-convert";
+import { derivativeKey } from "../services/image-transform";
 import { mutexFallBack } from "../util/mutex-fallback";
 import { verifyImageSignature } from "../auth/signed-url";
 import { env } from "../env";
