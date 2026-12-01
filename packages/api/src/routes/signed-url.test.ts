@@ -34,7 +34,7 @@ afterAll(async () => {
 });
 
 // テストごとに固有の bytes にして dedupe を避ける
-function uniqueImage(format: "png" | "webp", seed: number): Promise<Buffer> {
+function uniqueImage(format: "png" | "webp" | "avif", seed: number): Promise<Buffer> {
   return sharp({
     create: { width: 4, height: 4, channels: 3, background: { r: seed, g: 3, b: 5 } },
   })
@@ -116,6 +116,25 @@ describe("issue", () => {
       );
       const res = await app.request(issued.url);
       expect(res.status).toBe(200);
+      const body = Buffer.from(await res.arrayBuffer());
+      expect(createHash("sha256").update(body).digest("hex")).toBe(id);
+    } finally {
+      await setKeepOriginal(false);
+    }
+  });
+
+  test("with original: issues an .avif original URL", async () => {
+    await setKeepOriginal(true);
+    try {
+      const id = await upload(await uniqueImage("avif", 15), "image/avif");
+      const issued = await issue(id);
+      expect(issued.variant).toBe("original");
+      expect(issued.url).toMatch(
+        new RegExp(`^/i/${id}\\.avif\\?variant=original&exp=\\d+&sig=[A-Za-z0-9_-]{43}$`),
+      );
+      const res = await app.request(issued.url);
+      expect(res.status).toBe(200);
+      expect(res.headers.get("content-type")).toBe("image/avif");
       const body = Buffer.from(await res.arrayBuffer());
       expect(createHash("sha256").update(body).digest("hex")).toBe(id);
     } finally {

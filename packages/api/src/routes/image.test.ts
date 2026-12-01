@@ -304,3 +304,36 @@ test("get one returns 404 for an unknown id", async () => {
   });
   expect(res.status).toBe(404);
 });
+
+// 半透明かつ EXIF 付きの静止画 AVIF
+async function stillAvif(): Promise<Buffer> {
+  return sharp({
+    create: { width: 12, height: 8, channels: 4, background: { r: 255, g: 0, b: 0, alpha: 0.5 } },
+  })
+    .withExif({ IFD0: { Artist: "kuv" } })
+    .avif()
+    .toBuffer();
+}
+
+test("upload a still avif returns an .avif direct link", async () => {
+  const res = await app.request("/api/image", {
+    method: "POST",
+    headers: { Cookie: cookie },
+    body: form(await stillAvif(), "s.avif", "image/avif"),
+  });
+  expect(res.status).toBe(200);
+  const json = (await res.json()) as { id: string; links: { direct: string } };
+  expect(json.links.direct).toBe(`/i/${json.id}.avif`);
+});
+
+test.each([
+  ["animated avif", async () => fixture("anim.avif")],
+  ["truncated avif", async () => (await stillAvif()).subarray(0, -20)],
+])("uploading a %s returns 415", async (_name, make) => {
+  const res = await app.request("/api/image", {
+    method: "POST",
+    headers: { Cookie: cookie },
+    body: form(Buffer.from(await make()), "x.avif", "image/avif"),
+  });
+  expect(res.status).toBe(415);
+});

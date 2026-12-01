@@ -306,3 +306,31 @@ describe("variant=original", () => {
     expect(res.status).toBe(400);
   });
 });
+
+// 半透明かつ EXIF 付きの静止画 AVIF
+async function stillAvif(): Promise<Buffer> {
+  return sharp({
+    create: { width: 12, height: 8, channels: 4, background: { r: 255, g: 0, b: 0, alpha: 0.5 } },
+  })
+    .withExif({ IFD0: { Artist: "kuv" } })
+    .avif()
+    .toBuffer();
+}
+
+test("serves a still avif master as image/avif", async () => {
+  const id = await upload(await stillAvif(), "s.avif", "image/avif");
+  const res = await app.request(`/i/${id}.avif`, { headers: { Cookie: cookie } });
+  expect(res.status).toBe(200);
+  expect(res.headers.get("content-type")).toBe("image/avif");
+  const stored = await blob.get(fileKey(id, "master"));
+  expect(Buffer.compare(Buffer.from(await res.arrayBuffer()), stored!)).toBe(0);
+});
+
+test("converts an animated webp to a still avif on request", async () => {
+  const id = await upload(await fixture("anim.webp"), "a.webp", "image/webp");
+  const res = await app.request(`/i/${id}.avif`, { headers: { Cookie: cookie } });
+  expect(res.status).toBe(200);
+  expect(res.headers.get("content-type")).toBe("image/avif");
+  const meta = await sharp(Buffer.from(await res.arrayBuffer())).metadata();
+  expect(meta.height).toBe(8);
+});

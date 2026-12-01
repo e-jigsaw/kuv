@@ -5,12 +5,13 @@ test("IMAGE_VARIANTS lists master and original", () => {
   expect(IMAGE_VARIANTS).toEqual(["master", "original"]);
 });
 
-test("SUPPORTED_MIMES covers png/jpeg/webp/gif", () => {
+test("SUPPORTED_MIMES covers png/jpeg/webp/gif/avif", () => {
   expect(SUPPORTED_MIMES).toEqual([
     "image/png",
     "image/jpeg",
     "image/webp",
     "image/gif",
+    "image/avif",
   ]);
 });
 
@@ -26,6 +27,7 @@ test("MIME_TO_EXT covers all supported mimes", () => {
     "image/jpeg": "jpg",
     "image/webp": "webp",
     "image/gif": "gif",
+    "image/avif": "avif",
   });
 });
 
@@ -36,6 +38,7 @@ test("EXT_TO_MIME maps serving extensions including jpeg alias", () => {
     jpeg: "image/jpeg",
     webp: "image/webp",
     gif: "image/gif",
+    avif: "image/avif",
   });
 });
 

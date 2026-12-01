@@ -33,7 +33,7 @@ export function HomePage({ data }: { data: ImageListPage }) {
           Upload
           <input
             type="file"
-            accept="image/png,image/jpeg,image/webp,image/gif"
+            accept="image/png,image/jpeg,image/webp,image/gif,image/avif"
             onChange={onUpload}
             disabled={busy}
             className="hidden"

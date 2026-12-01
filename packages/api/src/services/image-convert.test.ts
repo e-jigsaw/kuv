@@ -57,3 +57,37 @@ test("flattens an animated gif to a still jpeg (first frame)", async () => {
   expect(meta.format).toBe("jpeg");
   expect(meta.pages ?? 1).toBe(1);
 });
+
+// 半透明かつ EXIF 付きの静止画 AVIF
+async function stillAvif(): Promise<Buffer> {
+  return sharp({
+    create: { width: 12, height: 8, channels: 4, background: { r: 255, g: 0, b: 0, alpha: 0.5 } },
+  })
+    .withExif({ IFD0: { Artist: "kuv" } })
+    .avif()
+    .toBuffer();
+}
+
+test("converts a png to a valid avif", async () => {
+  const out = await convertImage(await fixture("red.png"), "image/avif");
+  const meta = await sharp(out).metadata();
+  expect(meta.format).toBe("heif");
+  expect(meta.compression).toBe("av1");
+});
+
+test.each([
+  ["image/png", "png"],
+  ["image/jpeg", "jpeg"],
+  ["image/webp", "webp"],
+  ["image/gif", "gif"],
+] as const)("converts a still avif to %s", async (mime, format) => {
+  const out = await convertImage(await stillAvif(), mime);
+  expect((await sharp(out).metadata()).format).toBe(format);
+});
+
+test.each(["anim.webp", "anim.gif"])("flattens %s to a still avif (first frame)", async (name) => {
+  const out = await convertImage(await fixture(name), "image/avif");
+  const meta = await sharp(out).metadata();
+  expect(meta.width).toBe(8);
+  expect(meta.height).toBe(8);
+});

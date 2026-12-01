@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type { SupportedMime } from "@kuv/shared";
-import sharp from "sharp";
+import sharp, { type Sharp } from "sharp";
 import { detectImageType } from "./filetype";
 
 export interface IngestFile {
@@ -15,12 +15,20 @@ export interface IngestResult {
 }
 
 // mime → sharp の出力フォーマット
-export const OUTPUT_FORMAT: Record<SupportedMime, "png" | "jpeg" | "webp" | "gif"> = {
+const OUTPUT_FORMAT: Record<SupportedMime, "png" | "jpeg" | "webp" | "gif" | "avif"> = {
   "image/png": "png",
   "image/jpeg": "jpeg",
   "image/webp": "webp",
   "image/gif": "gif",
+  "image/avif": "avif",
 };
+
+// pipeline を mime の形式でエンコードする。
+// AVIF だけ quality 80 / effort 2 を指定する（sharp 既定の quality 50 / effort 4 より劣化が小さく速い）。
+export function encodeAs(pipeline: Sharp, mime: SupportedMime): Sharp {
+  if (mime === "image/avif") return pipeline.avif({ quality: 80, effort: 2 });
+  return pipeline.toFormat(OUTPUT_FORMAT[mime]);
+}
 
 export function hashBuffer(buf: Buffer): string {
   return createHash("sha256").update(buf).digest("hex");
@@ -35,11 +43,11 @@ export async function processImage(
   const detected = await detectImageType(buf);
   if (!detected) return null;
 
-  const fmt = OUTPUT_FORMAT[detected.mime];
   // sharp は withMetadata() 未指定時にメタデータを strip する（デフォルト動作）。
-  const masterData = await sharp(buf, { animated: true })
-    .toFormat(fmt)
-    .toBuffer();
+  const masterData = await encodeAs(
+    sharp(buf, { animated: true }),
+    detected.mime,
+  ).toBuffer();
 
   const result: IngestResult = {
     id: hashBuffer(buf),
