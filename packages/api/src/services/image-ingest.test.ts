@@ -99,6 +99,31 @@ test("encodeAs uses quality 80 / effort 2 for avif only", async () => {
   expect(Buffer.compare(out, def)).not.toBe(0);
 });
 
+test("encodeAs passes the quality through to jpeg / webp / avif", async () => {
+  const png = await sharp({
+    create: {
+      width: 64,
+      height: 64,
+      channels: 3,
+      background: "black",
+      noise: { type: "gaussian", mean: 128, sigma: 30 },
+    },
+  })
+    .png()
+    .toBuffer();
+  for (const [mime, format] of [
+    ["image/jpeg", "jpeg"],
+    ["image/webp", "webp"],
+  ] as const) {
+    const out = await encodeAs(sharp(png), mime, 50).toBuffer();
+    const expected = await sharp(png).toFormat(format, { quality: 50 }).toBuffer();
+    expect(Buffer.compare(out, expected)).toBe(0);
+  }
+  const avif = await encodeAs(sharp(png), "image/avif", 50).toBuffer();
+  const expectedAvif = await sharp(png).avif({ quality: 50, effort: 2 }).toBuffer();
+  expect(Buffer.compare(avif, expectedAvif)).toBe(0);
+});
+
 afterEach(() => {
   vi.restoreAllMocks();
 });

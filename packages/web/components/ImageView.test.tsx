@@ -20,7 +20,10 @@ const image = {
 
 test("renders image, metadata and direct link", () => {
   render(<ImageView image={image} onDeleted={vi.fn()} />);
-  expect(screen.getByAltText("cat.png")).toBeDefined();
+  const img = screen.getByAltText("cat.png");
+  // 詳細画面は元画像のまま (変換 URL にしない)
+  expect(img.getAttribute("src")).toBe("/i/img1");
+  expect(img.getAttribute("srcset")).toBeNull();
   expect(screen.getByText("cat.png")).toBeDefined();
   expect(screen.getByText("/i/img1.png")).toBeDefined();
 });

@@ -11,7 +11,7 @@ import {
   listImages,
 } from "../db/image-queries";
 import { hashBuffer, processImage } from "../services/image-ingest";
-import { removeImage, saveImage } from "../services/image-store";
+import { removeImage, saveImage, vacuumDerivatives } from "../services/image-store";
 import type { AppBindings } from "../types";
 
 export const imageRoutes = new Hono<AppBindings>();
@@ -124,6 +124,15 @@ imageRoutes.post("/", requireAuth, async (c) => {
     file_name: fileName,
     links: links(result.id, result.master.filetype),
   });
+});
+
+// 使われていない derivative の削除（要認証）。所有者は見ず、全画像が対象。
+// 保持期間は API 側の定数で決め、query と body は読まない。
+imageRoutes.post("/derivatives/vacuum", requireAuth, async (c) => {
+  const result = await vacuumDerivatives(c.var.db, c.var.blob);
+  // 初回は長引きうる。クライアントが切れても API は走り続けるので、完了と件数をログに残す
+  console.log(`derivative vacuum finished: deleted=${result.deleted} failed=${result.failed}`);
+  return c.json(result);
 });
 
 // 削除（要認証）。所有者一致のみ。

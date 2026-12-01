@@ -226,6 +226,23 @@ describe("serve", () => {
     }
   });
 
+  test("transform parameters return 401 even with a valid signature", async () => {
+    const master = (await issue(await upload(await uniqueImage("png", 29), "image/png"))).url;
+    await setKeepOriginal(true);
+    try {
+      const issued = await issue(await upload(await uniqueImage("webp", 30), "image/webp"));
+      expect(issued.variant).toBe("original");
+      for (const url of [master, issued.url]) {
+        for (const extra of ["&w=320", "&w=", "&fit=square", "&q=75"]) {
+          expect((await app.request(`${url}${extra}`)).status, `${url}${extra}`).toBe(401);
+        }
+        expect((await app.request(url)).status, url).toBe(200);
+      }
+    } finally {
+      await setKeepOriginal(false);
+    }
+  });
+
   test("signature does not open other routes", async () => {
     const id = await upload(await uniqueImage("png", 25), "image/png");
     const q = new URL((await issue(id)).url, "http://x").search;

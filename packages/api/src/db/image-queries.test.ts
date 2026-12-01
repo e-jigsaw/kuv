@@ -1,8 +1,9 @@
 import { settings } from "@kuv/shared";
-import { afterAll, beforeAll, expect, test } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "vitest";
 import { seedAdmin, startTestDb, type TestDb } from "../test/db";
 import {
   deleteImage,
+  deleteStaleDerivative,
   findImageById,
   getDerivative,
   getImageFile,
@@ -11,6 +12,7 @@ import {
   insertImage,
   listImageBlobKeys,
   listImages,
+  listStaleDerivatives,
   updateSettings,
 } from "./image-queries";
 
@@ -210,4 +212,67 @@ test("listImageBlobKeys returns variant and derivative keys", async () => {
 
 test("listImageBlobKeys returns an empty list for an unknown image", async () => {
   expect(await listImageBlobKeys(t.db, "no-such-image")).toEqual([]);
+});
+
+// 基準時刻を過去にして、他のテストが残した行（last_read は実際の現在時刻）を対象から外す
+const CUTOFF = new Date("2026-01-01T00:00:00.000Z");
+
+async function insertDerivativeReadAt(imageId: string, key: string, offsetMs: number): Promise<string> {
+  await insertDerivative(t.db, imageId, key, "image/webp");
+  const { rows } = await t.pool.query<{ id: string }>(
+    "update image_derivative set last_read = $3 where image_id = $1 and key = $2 returning id",
+    [imageId, key, new Date(CUTOFF.getTime() + offsetMs)],
+  );
+  return rows[0]!.id;
+}
+
+async function derivativeKeys(imageId: string): Promise<string[]> {
+  const { rows } = await t.pool.query<{ key: string }>(
+    "select key from image_derivative where image_id = $1 order by key",
+    [imageId],
+  );
+  return rows.map((r) => r.key);
+}
+
+describe("stale derivatives", () => {
+  const imageId = "img-stale";
+
+  beforeEach(async () => {
+    await insertImage(t.db, { id: imageId, userId: adminId, fileName: "s.png" }, master);
+  });
+
+  afterEach(async () => {
+    await deleteImage(t.db, imageId, adminId);
+  });
+
+  test("listStaleDerivatives returns only rows read before the cutoff", async () => {
+    const id = await insertDerivativeReadAt(imageId, "before", -1);
+    await insertDerivativeReadAt(imageId, "exact", 0);
+    await insertDerivativeReadAt(imageId, "after", 1);
+
+    expect(await listStaleDerivatives(t.db, CUTOFF)).toEqual([{ id, imageId, key: "before" }]);
+  });
+
+  test("deleteStaleDerivative deletes only a row read before the cutoff", async () => {
+    const before = await insertDerivativeReadAt(imageId, "before", -1);
+    const other = await insertDerivativeReadAt(imageId, "other", -1);
+    const exact = await insertDerivativeReadAt(imageId, "exact", 0);
+
+    expect(await deleteStaleDerivative(t.db, before, CUTOFF)).toBe(true);
+    expect(await deleteStaleDerivative(t.db, before, CUTOFF)).toBe(false);
+    expect(await deleteStaleDerivative(t.db, exact, CUTOFF)).toBe(false);
+    // 同じく期限切れでも、指定していない行は消さない
+    expect(await derivativeKeys(imageId)).toEqual(["exact", "other"]);
+    expect(await deleteStaleDerivative(t.db, other, CUTOFF)).toBe(true);
+  });
+
+  test("deleteStaleDerivative keeps a row used after listing", async () => {
+    await insertDerivativeReadAt(imageId, "used", -1);
+    const [row] = await listStaleDerivatives(t.db, CUTOFF);
+    expect(row).toMatchObject({ imageId, key: "used" });
+
+    expect(await getDerivative(t.db, imageId, "used")).toEqual({ filetype: "image/webp" });
+    expect(await deleteStaleDerivative(t.db, row!.id, CUTOFF)).toBe(false);
+    expect(await derivativeKeys(imageId)).toEqual(["used"]);
+  });
 });

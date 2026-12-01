@@ -24,9 +24,19 @@ const OUTPUT_FORMAT: Record<SupportedMime, "png" | "jpeg" | "webp" | "gif" | "av
 };
 
 // pipeline を mime の形式でエンコードする。
-// AVIF だけ quality 80 / effort 2 を指定する（sharp 既定の quality 50 / effort 4 より劣化が小さく速い）。
-export function encodeAs(pipeline: Sharp, mime: SupportedMime): Sharp {
-  if (mime === "image/avif") return pipeline.avif({ quality: 80, effort: 2 });
+// AVIF は effort 2 固定、quality の既定は 80（sharp 既定の quality 50 / effort 4 より劣化が小さく速い）。
+// quality は JPEG / WebP / AVIF にだけ効く。指定が無い他の形式は従来どおりオプション無し。
+export function encodeAs(
+  pipeline: Sharp,
+  mime: SupportedMime,
+  quality?: number,
+): Sharp {
+  if (mime === "image/avif") {
+    return pipeline.avif({ quality: quality ?? 80, effort: 2 });
+  }
+  if (quality !== undefined) {
+    return pipeline.toFormat(OUTPUT_FORMAT[mime], { quality });
+  }
   return pipeline.toFormat(OUTPUT_FORMAT[mime]);
 }
 
