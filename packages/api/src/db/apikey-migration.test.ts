@@ -26,7 +26,7 @@ const UNIQUE_VIOLATION = "23505";
 let container: StartedPostgreSqlContainer;
 
 beforeAll(async () => {
-  container = await new PostgreSqlContainer("postgres:17-alpine").start();
+  container = await new PostgreSqlContainer("postgres:18-alpine").start();
 });
 
 afterAll(async () => {
