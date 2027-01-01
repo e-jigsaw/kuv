@@ -36,7 +36,7 @@ export function readMigrations(): Migration[] {
 }
 
 export async function startTestDb(): Promise<TestDb> {
-  const container = await new PostgreSqlContainer("postgres:17-alpine").start();
+  const container = await new PostgreSqlContainer("postgres:18-alpine").start();
   const pool = new pg.Pool({ connectionString: container.getConnectionUri() });
 
   // migration を番号順に適用（"--> statement-breakpoint" は SQL コメントなので無視される）
